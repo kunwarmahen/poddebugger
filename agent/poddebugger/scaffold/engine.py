@@ -20,6 +20,7 @@ from __future__ import annotations
 import importlib
 import os
 import sys
+import time
 from typing import Iterable
 
 from .. import remediation
@@ -53,6 +54,11 @@ DEFAULT_MAX_LLM_CALLS = 48
 _PROBE_OUTPUT_CAP = 6000  # chars of probe output recorded as evidence
 # Once a finding explains the failure, allow only this many more iterations.
 _EXTRA_ITERS_AFTER_FINDING = 2
+
+# Phase 16A — solve mode raises persistence (budgets), never capability.
+SOLVE_MAX_ITERATIONS = 25
+SOLVE_MAX_LLM_CALLS = 120
+DEFAULT_MAX_WALL = 900  # seconds; wall-clock ceiling for one solve() run
 
 
 def _ref_to_dict(ref: WorkloadRef) -> dict:
@@ -214,6 +220,13 @@ class InvestigationEngine:
             if role in self._agents:
                 self._agents[role].system_prompt = text
 
+        # Phase 16A — solve mode. ``solve()`` sets these before running the
+        # loop; a plain investigate() leaves them off so nothing changes for
+        # the analyze / analyze --fix paths.
+        self._solving = False
+        self._solve: dict | None = None
+        self._deadline: float | None = None
+
         # populated during a run
         self.state: InvestigationState | None = None
         self.workspace: Workspace | None = None
@@ -245,7 +258,27 @@ class InvestigationEngine:
                 'specialty in "target" (e.g. "PostgreSQL crash analysis") '
                 'and write its charter/question in "instruction"',
             ))
+        # Phase 16A — in solve mode, fixing is a first-class move. Offered
+        # only while fix attempts remain and the Remediator hasn't given up.
+        if self._fix_available():
+            menu.append((
+                "fix",
+                "propose and APPLY a remediation for the confirmed findings "
+                "— choose this once the failure is explained; say what to "
+                'fix in "instruction"',
+            ))
         return menu
+
+    def _fix_available(self) -> bool:
+        """Whether the ``fix`` action may be offered / dispatched right now."""
+        return (
+            self._solving
+            and self.remediation_enabled
+            and self._solve is not None
+            and not self._solve["terminal"]
+            and not self._solve["gave_up"]
+            and len(self._solve["attempts"]) < self.max_remediation_attempts
+        )
 
     # --- helpers ------------------------------------------------------------
 
@@ -411,6 +444,12 @@ class InvestigationEngine:
         # it must not fall through to the generic ActionAgent dispatch.
         if action == "code" and "Coder" in self._agents:
             self._do_code(ctx, instruction)
+            return
+
+        # Phase 16A — solve mode only: one propose → gate → apply → verify
+        # cycle, inline in the investigation loop.
+        if action == "fix" and self._solving:
+            self._do_fix(ctx, instruction)
             return
 
         # Any other registered ActionAgent: dispatch generically. Its apply()
@@ -590,6 +629,172 @@ class InvestigationEngine:
             (sub / f"{agent.slug}.md").write_text(agent.prompt_document())
         except OSError as exc:
             self.state.notes.append(f"could not persist specialist prompt: {exc}")
+
+    # --- solve mode: the fix action (Phase 16A) ------------------------------
+
+    def _working_diagnosis(self) -> Diagnosis:
+        """The best current explanation, without spending an LLM call.
+
+        At fix time the confirmed findings ARE the explanation — the
+        Reporter's prose adds nothing the Remediator needs. Falls back to
+        the strongest hypothesis if the Coordinator fixed early (the
+        structural guard makes that unlikely)."""
+        state = self.state
+        pool = state.confirmed_findings or state.hypotheses
+        top = max(pool, key=lambda f: f.confidence)
+        return Diagnosis(
+            summary=top.statement, root_cause=top.statement,
+            confidence=top.confidence,
+            evidence=[e.summary for e in state.evidence],
+        )
+
+    def _failed_attempts_brief(self) -> list[dict]:
+        """Condense prior solve attempts for the Remediator's prompt —
+        same shape 13A's ``_remediate_loop`` shows it."""
+        return [{
+            "action": a["proposal"].get("action"),
+            "params": a["proposal"].get("params"),
+            "outcome": ((a.get("applied") or {}).get("verification") or {}).get(
+                "outcome", "applied"),
+            "reason": ((a.get("applied") or {}).get("verification") or {}).get(
+                "reason", "") or (a.get("applied") or {}).get("reason", ""),
+        } for a in self._solve["attempts"]]
+
+    def _do_fix(self, ctx, instruction: str) -> None:
+        """One propose → validate → gate → apply → verify cycle, inline in
+        the solve loop. Terminal outcomes (resolved / refused / blocked /
+        needs_context) end the loop; a failed fix lands as Evidence, is
+        rolled back when possible, and the SAME loop replans."""
+        solve = self._solve
+        if not self._fix_available():
+            self.state.record_dispatch("Remediator", "skip", "fix budget spent")
+            return
+
+        diagnosis = self._working_diagnosis()
+        proposal = self.propose_remediation(
+            diagnosis, attempts=self._failed_attempts_brief())
+        if proposal is not None:
+            solve["final_proposal"] = proposal
+        if proposal is None:
+            return
+
+        action = proposal.get("action", "none")
+        if action == "none":
+            nc = proposal.get("needs_context")
+            if nc:
+                solve["outcome"] = "needs_context"
+                solve["needs_context"] = nc
+                solve["terminal"] = True
+                self._log("fix: needs context — stopping the solve loop")
+                return
+            # The agent honestly has no fix for the current picture. Keep
+            # investigating, but don't re-offer `fix` — a menu that keeps
+            # asking gets thrashing, not insight.
+            solve["gave_up"] = True
+            self._log("fix: remediator proposed none — fix withdrawn from menu")
+            return
+        if not proposal.get("validated"):
+            # Catalog rejection was already recorded by propose_remediation.
+            return
+
+        applied = self.apply_remediation(
+            proposal, max_risk=solve["max_risk"],
+            verify_wait=solve["verify_wait"])
+        solve["attempts"].append({"proposal": proposal, "applied": applied})
+        # Re-arm the findings-stable fix coercion from this point, so the
+        # team gets breathing room to digest the outcome before being
+        # pushed into the next attempt.
+        solve["last_fix_iteration"] = self.state.iteration if self.state else 0
+
+        if applied.get("skipped"):
+            # Risk ceiling / late validation — the consent boundary. Stop,
+            # exactly like 13A: the user set the ceiling on purpose.
+            solve["outcome"] = "blocked"
+            solve["terminal"] = True
+            self._log(f"fix: blocked — {applied.get('reason', '')}")
+            return
+
+        if not applied.get("executed"):
+            if "approval gate" in str(applied.get("result", "")):
+                # The gate's "no" is the user's "no" — never keep trying.
+                solve["outcome"] = "refused"
+                solve["terminal"] = True
+                self._log("fix: refused by the approval gate — stopping")
+                return
+            # Execution error: a dead fix. Evidence in, loop replans.
+            self.state.add_evidence(
+                f"remediation '{proposal.get('action')}' failed to execute",
+                detail=str(applied.get("result", "")),
+                source=f"remediator:{proposal.get('action')}:failed",
+            )
+            return
+
+        verification = applied.get("verification") or {}
+        if verification.get("outcome") == "recovered":
+            solve["outcome"] = "resolved"
+            solve["terminal"] = True
+            self._log("fix: workload recovered — solved")
+            return
+
+        # still-failing / unknown / skipped → evidence + rollback, then the
+        # ordinary loop replans (no bolt-on machinery — HLD §20.3).
+        self._record_failed_fix(proposal, verification)
+        self._rollback_attempt(solve["attempts"][-1])
+
+    def _rollback_attempt(self, attempt: dict) -> None:
+        """Replay the captured reversal of a fix that did not recover the
+        workload, so attempts don't compound (HLD §20.3). Approving the fix
+        approved its reversal — the reversal was part of the plan the gate
+        displayed — so the replay is ungated. Best-effort: a rollback that
+        cannot run becomes Evidence, never an exception."""
+        applied = attempt.get("applied") or {}
+        action = applied.get("action", "?")
+        if not self._solve["rollback"]:
+            return
+        reversal = applied.get("reversal") or {}
+        rev_action = reversal.get("action") if isinstance(reversal, dict) else None
+        if not rev_action:
+            attempt["rolled_back"] = False
+            self.state.add_evidence(
+                f"fix '{action}' left in place — no reversal to replay "
+                "(not-rolled-back)",
+                source=f"remediator:{action}:not-rolled-back",
+            )
+            return
+        try:
+            params = remediation.parse_params(
+                rev_action, dict(reversal.get("params") or {}))
+            plan = remediation.make_plan(self.provider, self._ref,
+                                         rev_action, params)
+            result = remediation.execute(self.provider, self._ref, plan,
+                                         gate=None)
+        except (remediation.RemediationError, ProviderError) as exc:
+            attempt["rolled_back"] = False
+            self.state.add_evidence(
+                f"rollback of '{action}' could not run",
+                detail=str(exc), source=f"remediator:{action}:rollback-failed",
+            )
+            self._log(f"rollback of {action} failed: {exc}")
+            return
+        attempt["rolled_back"] = bool(result.executed)
+        if result.executed:
+            self._solve["rollbacks"] += 1
+            self.state.add_evidence(
+                f"fix '{action}' rolled back ({rev_action}) before the next "
+                "attempt",
+                source=f"remediator:{action}:rolled-back",
+            )
+            self._commit(f"solve: rolled back {action}")
+            self._log(f"rollback: {action} reverted via {rev_action}")
+        else:
+            self.state.add_evidence(
+                f"rollback of '{action}' did not execute",
+                detail=str(result.result),
+                source=f"remediator:{action}:rollback-failed",
+            )
+
+    def _wall_exceeded(self) -> bool:
+        return self._deadline is not None and time.monotonic() > self._deadline
 
     def _run_audit_chain(self, ctx) -> None:
         """Auditor sweep, then route each finding-critique to the Adjudicator."""
@@ -806,6 +1011,72 @@ class InvestigationEngine:
         result = self._remediate_loop(diagnosis, apply=apply,
                                       max_risk=max_risk, verify_wait=verify_wait)
         if apply and self.learning_enabled and self._exp_store is not None:
+            self._record_experience(diagnosis, result)
+        return result
+
+    # --- unified solve loop (Phase 16A) --------------------------------------
+
+    def solve(self, ref: WorkloadRef, *, max_risk: str = "low",
+              verify_wait: int = remediation.DEFAULT_VERIFY_WAIT,
+              max_wall: int | None = DEFAULT_MAX_WALL,
+              rollback: bool = True) -> dict:
+        """Investigate AND fix in one Coordinator loop (HLD §20.3).
+
+        The menu gains a ``fix`` action; a failed fix lands as Evidence, is
+        rolled back when a reversal exists, and the same loop replans. The
+        loop ends on verified recovery, a gate refusal, a missing context
+        value, the risk ceiling, the agent giving up, or budget exhaustion
+        (iterations / LLM calls / ``max_wall`` seconds).
+
+        Returns::
+
+            {"outcome": "resolved" | "unresolved" | "refused" | "blocked"
+                        | "needs_context" | "no_action",
+             "attempts": [ {proposal, applied, rolled_back?}, ... ],
+             "final_proposal": <last proposal or None>,
+             "rollbacks": <int>, "wall_seconds": <float>,
+             "llm_calls": <int>, "iterations": <int>,
+             "diagnosis": <Diagnosis>,
+             "needs_context": [...]   # when outcome == needs_context
+            }
+
+        Autonomy raises persistence, never capability: the catalog and the
+        approval gate still bound every mutation, and ``max_risk`` defaults
+        to ``low`` exactly like ``analyze --fix``.
+        """
+        if not self.remediation_enabled:
+            raise ValueError("solve() requires remediation_enabled=True")
+        self._solving = True
+        self._solve = {
+            "attempts": [], "final_proposal": None, "outcome": None,
+            "terminal": False, "gave_up": False, "rollbacks": 0,
+            "max_risk": max_risk, "verify_wait": verify_wait,
+            "rollback": rollback,
+        }
+        started = time.monotonic()
+        self._deadline = (started + max_wall) if max_wall and max_wall > 0 else None
+        try:
+            diagnosis = self.investigate(ref)
+        finally:
+            self._solving = False
+            self._deadline = None
+        solve = self._solve
+        outcome = solve["outcome"]
+        if outcome is None:
+            outcome = "unresolved" if solve["attempts"] else "no_action"
+        result = {
+            "outcome": outcome,
+            "attempts": solve["attempts"],
+            "final_proposal": solve["final_proposal"],
+            "rollbacks": solve["rollbacks"],
+            "wall_seconds": round(time.monotonic() - started, 1),
+            "llm_calls": self._calls,
+            "iterations": self.state.iteration if self.state else 0,
+            "diagnosis": diagnosis,
+        }
+        if solve.get("needs_context"):
+            result["needs_context"] = solve["needs_context"]
+        if self.learning_enabled and self._exp_store is not None:
             self._record_experience(diagnosis, result)
         return result
 
@@ -1075,6 +1346,10 @@ class InvestigationEngine:
         state.phase = "investigating"
         findings_at: int | None = None
         while state.iteration < self.max_iterations and self._budget_ok():
+            if self._wall_exceeded():
+                state.notes.append("solve: wall-clock budget exhausted")
+                self._log("solve: wall-clock budget exhausted — stopping")
+                break
             state.iteration += 1
             coord_result = self._run(
                 "Coordinator", ctx,
@@ -1088,6 +1363,16 @@ class InvestigationEngine:
             )
             self._log(f"coordinator: {action} {target}".strip())
 
+            # Solve mode: "done" while the workload is still broken, with
+            # findings on the table and fix budget left, means "fix now" —
+            # verified recovery is the finish line, not an explanation.
+            if (action == "done" and self._fix_available()
+                    and state.confirmed_findings):
+                self._log("override: done -> fix (solve mode: failure "
+                          "explained but not yet fixed)")
+                action, target = "fix", ""
+                instruction = "apply a fix for the confirmed findings"
+
             if action == "done":
                 break
 
@@ -1097,15 +1382,45 @@ class InvestigationEngine:
                 self._log("override: probe -> analyze (no hypothesis to test yet)")
                 action = "analyze"
 
+            # Structural guard (16A): a fix needs a confirmed finding first.
+            if action == "fix" and not state.confirmed_findings:
+                self._log("override: fix -> analyze (nothing confirmed to fix yet)")
+                action = "analyze"
+
+            # Solve mode: once the findings have been stable for a couple of
+            # iterations, stop deliberating and try the fix. Without this a
+            # hesitant Coordinator can re-choose dedup-skipped probes until
+            # the wall clock ends the run with a perfect diagnosis and zero
+            # attempts (seen live with gemma4:26b: 18 iterations, no fix).
+            # Mirrors the analyze-mode early stop: there stable findings
+            # mean "stop"; here they mean "fix now". Re-arms two iterations
+            # after each fix attempt so the team can digest new evidence.
+            if (self._fix_available() and findings_at is not None
+                    and action not in ("fix", "done")):
+                anchor = max(findings_at,
+                             self._solve.get("last_fix_iteration") or 0)
+                if state.iteration - anchor >= _EXTRA_ITERS_AFTER_FINDING:
+                    self._log(f"override: {action} -> fix (findings stable "
+                              f"since iteration {anchor})")
+                    action, target = "fix", ""
+                    instruction = "apply a fix for the confirmed findings"
+
             self._dispatch_action(action, ctx, target, instruction)
 
             self._commit(f"iteration {state.iteration}: {action}")
 
+            # Solve mode: a terminal fix outcome (resolved / refused /
+            # blocked / needs_context) ends the loop.
+            if self._solving and self._solve["terminal"]:
+                break
+
             # Early stop: once findings explain the failure, don't let a weak
-            # Coordinator keep probing indefinitely.
+            # Coordinator keep probing indefinitely. Suspended in solve mode —
+            # there, findings are the precondition for fixing, not the finish
+            # line (the done->fix override above needs the loop alive).
             if state.confirmed_findings and findings_at is None:
                 findings_at = state.iteration
-            if (findings_at is not None
+            if (not self._solving and findings_at is not None
                     and state.iteration - findings_at >= _EXTRA_ITERS_AFTER_FINDING):
                 self._log("early stop: confirmed findings explain the failure")
                 break

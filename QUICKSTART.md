@@ -221,6 +221,16 @@ poddebugger analyze pd-sample --deep        # thorough mode — larger iteration
 Try the other sample containers too: `poddebugger analyze pd-oom`,
 `poddebugger analyze pd-badcmd`.
 
+Want it *fixed*, not just explained? `solve` runs investigation and
+remediation as one loop — it applies a fix once the failure is
+understood, verifies recovery, rolls a failed fix back, and keeps trying
+until the workload is verifiably up or a budget runs out (every mutation
+still stops at the approval prompt):
+
+```bash
+poddebugger solve pd-sample --max-risk medium
+```
+
 > On a local Ollama model the investigation makes ~10–20 calls and takes a
 > couple of minutes; on a cloud model it is faster. Each run is saved as a git
 > repository under `~/.cache/poddebugger/runs/` — one commit per iteration, so

@@ -298,6 +298,25 @@ keywords from the failure classification; top chunks land as Evidence
 the Librarian. Embeddings/RAG can come later behind an extra, like
 `[search]`.
 
+### 4.8 Autonomous solve loop — promoted to Phase 16 (HLD §20)
+
+> Status: designed 2026-07-15 (HLD §20, TODO.md Phase 16). **16A built +
+> live-verified 2026-07-17** (`poddebugger solve`, fix-in-the-loop,
+> budgets + wall clock, auto-rollback; 14 tests, suite 409). 16B–16E
+> not yet built.
+
+The "keep trying until it's fixed" mode the current architecture stops
+short of: investigation and remediation unify into one Coordinator loop
+(`fix` becomes a menu action), failed reversible fixes auto-roll-back so
+attempts don't compound, the Coder's `purpose:"fix"` becomes executable
+through a new hash-gated `script` catalog action, candidate fixes can be
+raced on disposable clones (`experiment` action), successful scripts are
+remembered as recallable tools (15A for code), and `--ask` optionally
+prompts for missing context mid-run. Principle: autonomy raises
+*persistence*, never *capability* — gate + catalog stay the only
+boundary; unattended runs consent up front. Full design in HLD §20;
+staged 16A–16E in TODO.md.
+
 ---
 
 ## 5. inquiro framework growth
@@ -378,6 +397,22 @@ follow it:
 | 8 | 1.3 `--context-secret` | finishes 13C | S |
 | 9 | 3.5 LLM retry + token accounting | quality of life, enables cost view | S |
 | 10 | 1.4 Phase 14 build-image | user-requested; design in HLD first | L |
+
+**Update 2026-07-15** — items 1, 2, 3, 5 are done (2.3 partially: CI
+runs from `agent/`, src-layout still pending). Phase 16 (§4.8, HLD §20)
+is now the headline feature work, user-requested. Revised order for
+what remains:
+
+| # | Item | Why now | Size |
+|---|------|---------|------|
+| 1 | ~~16A unified solve loop~~ ✅ 2026-07-17 | the user-requested capability; unlocks 16B–C | L |
+| 2 | 2.1 split remediation.py | before the 16B `script` action lands in it | M |
+| 3 | 16B coded fixes (`script` action) | "writes own code to fix" | M |
+| 4 | 16C experiments on clones | "tries different things" safely | M |
+| 5 | 1.2 operator `spec.context` | small; also blocks operator-solve | S |
+| 6 | 16D script toolbox + 16E `--ask` | compounding + convenience | S |
+| 7 | 2.4 ruff + mypy CI, 1.3 `--context-secret`, 3.5 LLM retry | hygiene batch | S |
+| 8 | 1.4 Phase 14 build-image | natural follow-on after 16C | L |
 
 Items 4.2–4.7, 3.2–3.4, §5, §6 are unordered backlog — promote when a
 concrete need shows up.

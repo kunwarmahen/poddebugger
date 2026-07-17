@@ -20,7 +20,14 @@ from .config import Config
 from .llm import LLMError
 from .models import DiagnosticContext, Diagnosis
 from .providers import ProviderError, get_provider
-from .scaffold.engine import DEFAULT_MAX_ITERATIONS, InvestigationEngine
+from .scaffold.engine import (
+    DEFAULT_MAX_ITERATIONS,
+    DEFAULT_MAX_LLM_CALLS,
+    DEFAULT_MAX_WALL,
+    SOLVE_MAX_ITERATIONS,
+    SOLVE_MAX_LLM_CALLS,
+    InvestigationEngine,
+)
 from .scaffold.llms import AgentLLMs
 from .scaffold.search import SearchError, get_backend
 
@@ -167,12 +174,18 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
             except SearchError as exc:
                 print(f"error: {exc}", file=sys.stderr)
                 return 1
+        # Phase 16A — `poddebugger solve` / `analyze --solve`: fixing is part
+        # of the loop, so remediation is always on and budgets are raised.
+        solving = bool(getattr(args, "solve", False))
         engine = InvestigationEngine(
             provider, llms,
             log_lines=cfg.log_lines,
             verbose=args.verbose,
-            max_iterations=15 if args.deep else DEFAULT_MAX_ITERATIONS,
-            remediation_enabled=bool(args.fix),
+            max_iterations=(SOLVE_MAX_ITERATIONS if solving
+                            else 15 if args.deep else DEFAULT_MAX_ITERATIONS),
+            max_llm_calls=(SOLVE_MAX_LLM_CALLS if solving
+                           else DEFAULT_MAX_LLM_CALLS),
+            remediation_enabled=bool(args.fix or solving),
             research_enabled=bool(args.research),
             search_backend=search_backend,
             gate=analyze_gate,
@@ -183,7 +196,19 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
             prompt_pack=prompt_pack,
             coder_enabled=bool(args.coder or cfg.coder),
         )
-        diagnosis = engine.investigate(ref)
+        if solving:
+            solve_outcome = engine.solve(
+                ref,
+                max_risk=args.max_risk,
+                verify_wait=getattr(args, "verify_wait",
+                                    remediation.DEFAULT_VERIFY_WAIT),
+                max_wall=getattr(args, "max_wall", DEFAULT_MAX_WALL),
+                rollback=not getattr(args, "no_rollback", False),
+            )
+            diagnosis = solve_outcome["diagnosis"]
+        else:
+            solve_outcome = None
+            diagnosis = engine.investigate(ref)
     except (LLMError, ProviderError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         print("(tip: use --no-llm to dump the collected context without an LLM)",
@@ -191,9 +216,12 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
         return 1
 
     # Phase 7B/13A — investigate → propose → (optionally) apply, looping
-    # until the workload recovers or the agent gives up.
+    # until the workload recovers or the agent gives up. (Solve mode did
+    # this inside the loop already.)
     remediation_outcome: dict | None = None
-    if args.fix:
+    if solving:
+        diagnosis.proposed_remediation = solve_outcome.get("final_proposal")
+    elif args.fix:
         try:
             remediation_outcome = engine.remediate(
                 diagnosis,
@@ -209,10 +237,20 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
         out = _diagnosis_to_dict(diagnosis)
         if remediation_outcome is not None:
             out["remediation"] = remediation_outcome
+        if solve_outcome is not None:
+            out["solve"] = {k: v for k, v in solve_outcome.items()
+                            if k != "diagnosis"}
         print(json.dumps(out, indent=2))
     else:
         print(_render_diagnosis(diagnosis))
-        if remediation_outcome is not None:
+        if solve_outcome is not None:
+            print(_render_remediation_outcome(
+                solve_outcome, recmd="solve …"))
+            s = solve_outcome
+            print(f"(solve: {s['outcome']} — {len(s['attempts'])} attempts, "
+                  f"{s['rollbacks']} rollbacks, {s['wall_seconds']}s wall, "
+                  f"{s['llm_calls']} LLM calls)")
+        elif remediation_outcome is not None:
             print(_render_remediation_outcome(remediation_outcome))
         elif diagnosis.proposed_remediation:
             print(_render_proposal(diagnosis.proposed_remediation))
@@ -234,8 +272,9 @@ def _parse_context(items) -> dict:
     return out
 
 
-def _render_remediation_outcome(outcome: dict) -> str:
-    """Render the adaptive-remediation result + attempt trail."""
+def _render_remediation_outcome(outcome: dict, *,
+                                recmd: str = "analyze … --fix --confirm") -> str:
+    """Render the adaptive-remediation (or solve) result + attempt trail."""
     o = outcome.get("outcome", "?")
     headline = {
         "resolved": "✓ RESOLVED — the workload recovered after remediation.",
@@ -254,7 +293,7 @@ def _render_remediation_outcome(outcome: dict) -> str:
         lines.append("  Re-run with --context KEY=VALUE for each, e.g.:")
         keys = " ".join(f"--context {i.get('key')}=…"
                         for i in outcome.get("needs_context", []))
-        lines.append(f"    poddebugger analyze … --fix --confirm {keys}")
+        lines.append(f"    poddebugger {recmd} {keys}")
         return "\n".join(lines) + "\n"
 
     fp = outcome.get("final_proposal") or {}
@@ -271,6 +310,8 @@ def _render_remediation_outcome(outcome: dict) -> str:
             v = (applied.get("verification") or {})
             status = v.get("outcome") or (
                 "skipped" if applied.get("skipped") else "applied")
+            if a.get("rolled_back"):
+                status += ", rolled back"
             lines.append(
                 f"  {i}. {p.get('action')} {p.get('params', {})} → {status}")
             reason = v.get("reason") or applied.get("reason")
@@ -612,8 +653,123 @@ def build_parser() -> argparse.ArgumentParser:
              "('duckduckgo'/'noop'/'off') or dotted import path. "
              "Default: PODDEBUGGER_SEARCH_BACKEND or 'noop'.",
     )
+    a.add_argument(
+        "--solve",
+        action="store_true",
+        help="unified solve loop (Phase 16A): investigate AND fix in one "
+             "loop until the workload verifiably recovers or budgets run "
+             "out. Implies --fix --confirm; same as `poddebugger solve`.",
+    )
     _add_approval_flags(a)
     a.set_defaults(func=_cmd_analyze)
+
+    s = sub.add_parser(
+        "solve",
+        help="investigate AND fix in one loop — keeps trying (propose → "
+             "approve → apply → verify → replan, with rollback of failed "
+             "fixes) until the workload recovers or budgets run out",
+    )
+    s.add_argument("target", help="container or pod name/id")
+    s.add_argument(
+        "--platform",
+        choices=["podman", "kubernetes", "openshift"],
+        help="container runtime",
+    )
+    s.add_argument("--namespace", "-n", help="namespace (Kubernetes/OpenShift only)")
+    s.add_argument("--container", help="specific container within a pod")
+    s.add_argument("--log-lines", type=int, help="number of log lines to collect")
+    s.add_argument(
+        "--llm-provider",
+        choices=["anthropic", "openai", "ollama", "llamacpp"],
+        help="LLM backend",
+    )
+    s.add_argument("--model", help="LLM model id override")
+    s.add_argument(
+        "--verbose", "-v",
+        action="store_true",
+        help="show the investigation's role-by-role progress",
+    )
+    s.add_argument("--json", action="store_true", help="emit the result as JSON")
+    s.add_argument(
+        "--max-risk",
+        choices=["low", "medium", "high"],
+        default="low",
+        help="only auto-apply actions at or below this risk tier "
+             "(default: low). Autonomy never raises this — set it "
+             "explicitly to allow more.",
+    )
+    s.add_argument(
+        "--context", action="append", metavar="KEY=VALUE",
+        help="supply a value the agent can't infer (db password, image "
+             "name, …). Repeatable.",
+    )
+    s.add_argument(
+        "--max-attempts", type=int, default=3, metavar="N",
+        help="how many different fixes to try before giving up (default: 3)",
+    )
+    s.add_argument(
+        "--max-wall", type=int, default=DEFAULT_MAX_WALL, metavar="SECONDS",
+        help=f"wall-clock ceiling for the whole solve (default: "
+             f"{DEFAULT_MAX_WALL}s; 0 = no ceiling)",
+    )
+    s.add_argument(
+        "--verify-wait", type=int, default=remediation.DEFAULT_VERIFY_WAIT,
+        metavar="SECONDS",
+        help="seconds to wait after each applied fix before checking "
+             f"recovery (default: {remediation.DEFAULT_VERIFY_WAIT})",
+    )
+    s.add_argument(
+        "--no-rollback",
+        action="store_true",
+        help="leave failed fixes in place instead of replaying their "
+             "captured reversal between attempts",
+    )
+    s.add_argument(
+        "--allow-shell",
+        action="store_true",
+        help="register the freeform `shell` action in the catalog for this "
+             "run (needs --max-risk high). Equivalent to "
+             "PODDEBUGGER_ALLOW_SHELL=1.",
+    )
+    s.add_argument(
+        "--coder",
+        action="store_true",
+        help="enable the Coder agent (sandboxed probe scripts; every "
+             "script is shown in full at the approval gate). Equivalent "
+             "to PODDEBUGGER_ENABLE_CODER=1.",
+    )
+    s.add_argument(
+        "--learn",
+        action="store_true",
+        help="cross-run experience memory: recall similar past incidents, "
+             "record this run's verified outcome. Equivalent to "
+             "PODDEBUGGER_LEARN=1.",
+    )
+    s.add_argument(
+        "--prompt-pack", default=None, metavar="DIR",
+        help="load per-agent system prompts from a prompt-pack directory",
+    )
+    s.add_argument(
+        "--specialists",
+        action="store_true",
+        help="let the Coordinator spawn domain-specialist agents mid-run "
+             "(advisory only). Equivalent to PODDEBUGGER_SPECIALISTS=1.",
+    )
+    s.add_argument(
+        "--research",
+        action="store_true",
+        help="enable the Librarian web-research agent (needs a backend "
+             "like 'duckduckgo')",
+    )
+    s.add_argument(
+        "--search-backend",
+        default=None, metavar="NAME-OR-PATH",
+        help="with --research: search backend short name or dotted import "
+             "path. Default: PODDEBUGGER_SEARCH_BACKEND or 'noop'.",
+    )
+    _add_approval_flags(s)
+    s.set_defaults(func=_cmd_analyze, solve=True, fix=True, confirm=True,
+                   no_llm=False, deep=False)
 
     r = sub.add_parser(
         "remediate",

@@ -39,6 +39,14 @@ example](examples/log_investigator/) is included).
   different — until it's actually fixed or the agent gives up. When a fix
   needs a value the agent can't infer (a password, an image name), it
   asks for it via `--context`.
+- **One-command solve.** `poddebugger solve TARGET` runs investigation
+  and remediation as a single loop: fixing is a first-class move the
+  Coordinator can choose, a failed fix is **rolled back** (its captured
+  reversal is replayed) before the next idea is tried, and the loop only
+  ends on *verified recovery* or an explicit budget — iterations, LLM
+  calls, fix attempts, or wall-clock seconds. Autonomy raises
+  persistence, never capability: the approval gate and `--max-risk`
+  still bound every mutation.
 - **Human-in-the-loop approvals.** Every mutating step (catalog action
   *or* deep-inspection probe that runs code in the container) is gated
   by an interactive `[Y]es / [A]lways / [P]ersist / [N]o` prompt,
@@ -178,6 +186,33 @@ catalog actions that change a container's definition — `set-env`,
 `set-image`, `recreate` — round out the typed toolbox the agent picks
 from. See [examples/adaptive_remediation_demo.py](examples/adaptive_remediation_demo.py)
 for a runnable walk-through.
+
+### Solve — investigation and fixing as one loop
+
+`analyze --fix` investigates first and fixes after. `solve` merges the
+two: `fix` is a move on the Coordinator's menu, so the team can fix as
+soon as the failure is explained, watch the verification result land as
+evidence, and keep investigating with that knowledge if the fix didn't
+hold. A failed fix is **rolled back** (its captured reversal replays)
+before the next attempt, so tries don't pile residue on the workload.
+
+```bash
+# Keep going until the workload verifiably recovers — or a budget runs
+# out (25 iterations / 120 LLM calls / 3 fix attempts / 900 s wall).
+poddebugger solve my-broken-container --max-risk medium
+
+# Tune the persistence, keep failed fixes in place, supply a secret:
+poddebugger solve mysql-0 --max-attempts 5 --max-wall 1800 \
+    --no-rollback --context MYSQL_ROOT_PASSWORD=secret
+```
+
+The finish line is *verified recovery*, not an explanation — if the
+Coordinator tries to stop with the failure explained but unfixed (and
+fix attempts remain), the engine turns that `done` into a `fix`. The
+loop ends early only on your word: a gate refusal, the `--max-risk`
+ceiling, or a missing `--context` value stop it immediately. Autonomy
+raises persistence, never capability — every mutation still passes the
+same approval gate and risk tier as `analyze --fix`.
 
 ### Apply a catalog action directly
 
