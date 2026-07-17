@@ -71,15 +71,18 @@ keep it opt-in behind its own flag (`--allow-build`).
 
 ## 2. Code health (do alongside feature work)
 
-### 2.1 Split `remediation.py` (1698 lines)
-Largest file in the repo and still growing (13B added three actions, 7E a
-fourth family). Split into a package, preserving the import path:
-`remediation/__init__.py` (re-export everything — same shim trick as
-`poddebugger/framework/`), `catalog.py` (ActionSpec, registry, parsers),
-`actions/` (one module per action family: restart/scale, set_resources,
-spec_changes, shell), `persistence.py` (save/load/undo), `verify.py`
-(verify_recovery). The 100+ existing remediation tests are the safety net;
-zero test edits should be needed if re-exports are faithful.
+### 2.1 Split `remediation.py` (1698 lines) — ✅ done (2026-07-17)
+
+> Status: split exactly as planned — `remediation/` package with
+> `catalog.py` (data model, registry, public API, shared helpers),
+> `actions/{basic,resources,spec_changes,shell}.py` (families;
+> registration centralized in `actions/__init__.py` to preserve the
+> original catalog insertion order, shell's env auto-enable runs after
+> registration so it stays last), `verify.py`, `persistence.py`.
+> Largest module now 444 lines. **Zero test edits** — the 410-test
+> suite passed with one fix (a lazy `from .approvals` import needed
+> one more dot). Ready for 16B's `script` action to land as
+> `actions/script.py`.
 
 ### 2.2 Split `cli.py` (811 lines)
 Extract a `cli/` package: `analyze.py`, `remediate.py`, `approvals.py`,
@@ -406,7 +409,7 @@ what remains:
 | # | Item | Why now | Size |
 |---|------|---------|------|
 | 1 | ~~16A unified solve loop~~ ✅ 2026-07-17 | the user-requested capability; unlocks 16B–C | L |
-| 2 | 2.1 split remediation.py | before the 16B `script` action lands in it | M |
+| 2 | ~~2.1 split remediation.py~~ ✅ 2026-07-17 | before the 16B `script` action lands in it | M |
 | 3 | 16B coded fixes (`script` action) | "writes own code to fix" | M |
 | 4 | 16C experiments on clones | "tries different things" safely | M |
 | 5 | 1.2 operator `spec.context` | small; also blocks operator-solve | S |
