@@ -195,6 +195,11 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
             specialists_enabled=bool(args.specialists or cfg.specialists),
             prompt_pack=prompt_pack,
             coder_enabled=bool(args.coder or cfg.coder),
+            experiments_enabled=(getattr(args, "experiments", None) is not None
+                                 or cfg.experiments),
+            max_experiments=(args.experiments
+                             if getattr(args, "experiments", None) is not None
+                             else 2),
         )
         if solving:
             solve_outcome = engine.solve(
@@ -248,8 +253,9 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
                 solve_outcome, recmd="solve …"))
             s = solve_outcome
             print(f"(solve: {s['outcome']} — {len(s['attempts'])} attempts, "
-                  f"{s['rollbacks']} rollbacks, {s['wall_seconds']}s wall, "
-                  f"{s['llm_calls']} LLM calls)")
+                  f"{s['rollbacks']} rollbacks, "
+                  f"{s.get('experiments', 0)} experiments, "
+                  f"{s['wall_seconds']}s wall, {s['llm_calls']} LLM calls)")
         elif remediation_outcome is not None:
             print(_render_remediation_outcome(remediation_outcome))
         elif diagnosis.proposed_remediation:
@@ -628,6 +634,15 @@ def build_parser() -> argparse.ArgumentParser:
              "sandbox/. Equivalent to PODDEBUGGER_ENABLE_CODER=1.",
     )
     a.add_argument(
+        "--experiments", nargs="?", const=2, type=int, default=None,
+        metavar="N",
+        help="let the team test candidate fixes on a DISPOSABLE CLONE of "
+             "the workload before touching the real one (Podman only; the "
+             "clone shares the network/external state). Optional N caps "
+             "clones per run (default 2). With --fix, needs a Remediator. "
+             "Equivalent to PODDEBUGGER_EXPERIMENTS=1.",
+    )
+    a.add_argument(
         "--learn",
         action="store_true",
         help="enable cross-run experience memory (Phase 15A) — recall similar "
@@ -755,6 +770,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="enable the Coder agent (sandboxed probe scripts; every "
              "script is shown in full at the approval gate). Equivalent "
              "to PODDEBUGGER_ENABLE_CODER=1.",
+    )
+    s.add_argument(
+        "--experiments", nargs="?", const=2, type=int, default=None,
+        metavar="N",
+        help="test candidate fixes on a DISPOSABLE CLONE before the real "
+             "workload (Podman only; clone shares network/external state). "
+             "Optional N caps clones per run (default 2). A candidate that "
+             "recovers its clone is applied for real on the next fix — "
+             "still through the gate. Equivalent to PODDEBUGGER_EXPERIMENTS=1.",
     )
     s.add_argument(
         "--learn",

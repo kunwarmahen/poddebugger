@@ -60,6 +60,9 @@ class Config:
     # Stage 13D — the Coder agent. Off by default; every script still has
     # to clear the approval gate before the sandbox runs it.
     coder: bool = False
+    # Stage 16C — disposable-clone experiments (Podman only). Off by
+    # default: ``--experiments`` or PODDEBUGGER_EXPERIMENTS=1.
+    experiments: bool = False
     env_file: str = ""           # path of the .env that was loaded, if any
 
     @property
@@ -84,6 +87,7 @@ class Config:
             specialists=os.environ.get("PODDEBUGGER_SPECIALISTS", "") == "1",
             prompt_pack=os.environ.get("PODDEBUGGER_PROMPT_PACK", ""),
             coder=os.environ.get("PODDEBUGGER_ENABLE_CODER", "") == "1",
+            experiments=os.environ.get("PODDEBUGGER_EXPERIMENTS", "") == "1",
         )
 
 

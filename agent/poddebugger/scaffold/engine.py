@@ -40,7 +40,7 @@ from .agents import (
     make_specialist,
     specialty_slug,
 )
-from . import sandbox
+from . import experiment, sandbox
 from .llms import AgentLLMs
 from .probes import PROBE_MENU, run_probe
 from .search import NoopBackend, SearchBackend, SearchError, get_backend, redact_query
@@ -138,6 +138,8 @@ class InvestigationEngine:
         prompt_pack: dict | None = None,
         coder_enabled: bool = False,
         coder_image: str | None = None,
+        experiments_enabled: bool = False,
+        max_experiments: int = experiment.DEFAULT_MAX_EXPERIMENTS,
     ):
         self.provider = provider
         # Accept either a single client (all roles) or a per-role resolver.
@@ -175,6 +177,12 @@ class InvestigationEngine:
         self.coder_enabled = coder_enabled
         self.coder_image = coder_image
         self._scripts_run: set[str] = set()  # script hashes (dedup)
+        # Stage 16C — disposable-clone experiments. Podman-only; each
+        # experiment is one gate request covering clone + candidate +
+        # teardown.
+        self.experiments_enabled = experiments_enabled
+        self.max_experiments = max_experiments
+        self._experiments_run = 0
         # The Librarian formulates queries; this backend runs them. Default
         # noop keeps the engine air-gap safe (HLD §13.3).
         self.search_backend: SearchBackend = (
@@ -267,7 +275,23 @@ class InvestigationEngine:
                 "— choose this once the failure is explained; say what to "
                 'fix in "instruction"',
             ))
+        # Stage 16C — experiments: test a candidate on a disposable clone.
+        if self._experiment_available():
+            menu.append((
+                "experiment",
+                "test a candidate fix on a DISPOSABLE CLONE of the workload "
+                "first — the real workload is untouched (the clone does "
+                "share the network/external state); describe the candidate "
+                'in "instruction". Useful when unsure a fix is right.',
+            ))
         return menu
+
+    def _experiment_available(self) -> bool:
+        return (
+            self.experiments_enabled
+            and "Remediator" in self._agents
+            and self._experiments_run < self.max_experiments
+        )
 
     def _fix_available(self) -> bool:
         """Whether the ``fix`` action may be offered / dispatched right now."""
@@ -452,6 +476,11 @@ class InvestigationEngine:
             self._do_fix(ctx, instruction)
             return
 
+        # Stage 16C — candidate fix on a disposable clone.
+        if action == "experiment" and self.experiments_enabled:
+            self._do_experiment(ctx, instruction)
+            return
+
         # Any other registered ActionAgent: dispatch generically. Its apply()
         # is responsible for recording evidence / dispatch records itself.
         if action in self._action_agents:
@@ -593,6 +622,75 @@ class InvestigationEngine:
         self.state.record_dispatch("Coder", digest[:8],
                                    f"{purpose} exit={result.exit_code}")
         self._log(f"coder: ran {digest[:8]} ({language}, exit {result.exit_code})")
+
+    def _do_experiment(self, ctx, instruction: str) -> None:
+        """Test a Remediator candidate on a disposable clone (16C — HLD
+        §20.5). The verdict lands as Evidence ``experiment:<n>``; a
+        candidate that recovered its clone is marked *proven* and the
+        solve loop's next ``fix`` applies it (through the normal gate and
+        risk tier — proof never skips consent)."""
+        if not self._experiment_available():
+            self.state.record_dispatch(
+                "Experiment", "skip",
+                f"budget ({self.max_experiments}) exhausted"
+                if self.experiments_enabled else "experiments disabled")
+            self._log("experiment: unavailable — skipped")
+            return
+        state = self.state
+        if not state.confirmed_findings and not state.hypotheses:
+            state.record_dispatch("Experiment", "skip",
+                                  "nothing to test a candidate against yet")
+            self._log("experiment: no findings/hypotheses yet — skipped")
+            return
+
+        diagnosis = self._working_diagnosis()
+        failed = (self._failed_attempts_brief()
+                  if self._solving and self._solve else [])
+        proposal = self.propose_remediation(diagnosis, attempts=failed)
+        if not proposal or proposal.get("action", "none") == "none" \
+                or not proposal.get("validated"):
+            state.record_dispatch("Experiment", "skip",
+                                  "no validated candidate to test")
+            self._log("experiment: no candidate — skipped")
+            return
+
+        self._experiments_run += 1
+        n = self._experiments_run
+        verify_wait = (self._solve["verify_wait"]
+                       if self._solving and self._solve
+                       else remediation.DEFAULT_VERIFY_WAIT)
+        result = experiment.run_experiment(
+            self.provider, self._ref, proposal, n,
+            gate=self.gate, verify_wait=verify_wait)
+
+        action = proposal.get("action")
+        if result.denied:
+            state.notes.append(f"experiment {n} not run: {result.error}")
+            state.record_dispatch("Experiment", action,
+                                  f"denied: {result.error[:60]}")
+            self._log(f"experiment: {result.error}")
+            return
+        if not result.ran:
+            state.add_evidence(
+                f"experiment {n}: candidate '{action}' could not be tested "
+                f"on clone {result.clone}",
+                detail=result.error, source=f"experiment:{n}")
+            state.record_dispatch("Experiment", action,
+                                  f"failed: {result.error[:60]}")
+            self._log(f"experiment: failed — {result.error}")
+            return
+
+        proven = result.outcome == "recovered"
+        state.add_evidence(
+            f"experiment {n}: '{action}' {proposal.get('params')} on clone "
+            f"{result.clone} → {result.outcome}"
+            + (" — candidate PROVEN" if proven else ""),
+            detail=result.detail, source=f"experiment:{n}")
+        state.record_dispatch("Experiment", action, result.outcome)
+        self._commit(f"experiment {n}: {action} → {result.outcome}")
+        self._log(f"experiment {n}: {action} → {result.outcome}")
+        if proven and self._solving and self._solve is not None:
+            self._solve["proven"] = proposal
 
     def _do_coded_fix(self, language: str, script: str,
                       coder_proposal: dict) -> None:
@@ -736,6 +834,18 @@ class InvestigationEngine:
         solve = self._solve
         if not self._fix_available():
             self.state.record_dispatch("Remediator", "skip", "fix budget spent")
+            return
+
+        # 16C — a candidate proven on a clone is applied as-is: no fresh
+        # Remediator call, but the normal gate + risk tier still apply.
+        proven = solve.pop("proven", None)
+        if proven is not None:
+            solve["final_proposal"] = proven
+            self.state.record_dispatch("Remediator", "apply proven candidate",
+                                       proven.get("action", "?"))
+            self._log(f"fix: applying proven candidate "
+                      f"{proven.get('action')}")
+            self._apply_solve_proposal(proven)
             return
 
         diagnosis = self._working_diagnosis()
@@ -1145,6 +1255,7 @@ class InvestigationEngine:
             "attempts": solve["attempts"],
             "final_proposal": solve["final_proposal"],
             "rollbacks": solve["rollbacks"],
+            "experiments": self._experiments_run,
             "wall_seconds": round(time.monotonic() - started, 1),
             "llm_calls": self._calls,
             "iterations": self.state.iteration if self.state else 0,
@@ -1382,6 +1493,7 @@ class InvestigationEngine:
         self._signature = None
         self._specialists = {}
         self._scripts_run = set()
+        self._experiments_run = 0
         ctx = collect(self.provider, ref, log_lines=self.log_lines)
 
         state = InvestigationState(target=str(ref), platform=ref.platform)

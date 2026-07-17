@@ -214,6 +214,20 @@ ceiling, or a missing `--context` value stop it immediately. Autonomy
 raises persistence, never capability — every mutation still passes the
 same approval gate and risk tier as `analyze --fix`.
 
+**Not sure a fix is right? Test it on a clone first.** With
+`--experiments` (Podman), the team can stand up a disposable copy of
+the workload (`pd-exp-…`, built from the captured run-spec), apply a
+candidate fix to the *clone*, verify recovery there, and destroy it —
+the real workload is untouched. A candidate that recovers its clone is
+*proven*, and the next `fix` applies it for real (still through the
+gate). One approval covers each experiment, and the prompt states the
+honest caveat: the clone shares the network and external state, so
+don't experiment with side-effecting workloads.
+
+```bash
+poddebugger solve my-broken-container --max-risk medium --experiments
+```
+
 ### Apply a catalog action directly
 
 ```bash
