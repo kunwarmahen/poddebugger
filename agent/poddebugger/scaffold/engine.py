@@ -548,6 +548,24 @@ class InvestigationEngine:
             return
         self._scripts_run.add(digest)
 
+        # 16B — a fix script routes through the remediation boundary, not
+        # the sandbox: mutation must happen where the state is, and the
+        # catalog + hash-scoped gate own the consent. Solve mode only —
+        # outside it there is no attempt accounting to hang a fix on, so
+        # purpose:"fix" keeps its 13D observation-only sandbox behavior.
+        if purpose == "fix" and self._solving and self._fix_available():
+            if not remediation.script_action_enabled():
+                self.state.notes.append(
+                    f"coder proposed a fix script ({digest[:8]}) but the "
+                    "`script` action is not enabled — re-run with "
+                    "--allow-script to let coded fixes execute")
+                self.state.record_dispatch("Coder", digest[:8],
+                                           "fix skipped: --allow-script off")
+                self._log("coder: fix script skipped — --allow-script off")
+                return
+            self._do_coded_fix(language, script, proposal)
+            return
+
         result = sandbox.run_code(
             self.provider, self._ref, language, script,
             purpose=purpose, gate=self.gate, image=self.coder_image)
@@ -575,6 +593,56 @@ class InvestigationEngine:
         self.state.record_dispatch("Coder", digest[:8],
                                    f"{purpose} exit={result.exit_code}")
         self._log(f"coder: ran {digest[:8]} ({language}, exit {result.exit_code})")
+
+    def _do_coded_fix(self, language: str, script: str,
+                      coder_proposal: dict) -> None:
+        """Convert a Coder ``purpose:"fix"`` script into a ``script``
+        remediation proposal and route it through the SAME pipeline as
+        any fix — catalog parse → plan → gate → apply → verify (16B,
+        HLD §20.4). One freeform-execution boundary, not two."""
+        solve = self._solve
+        ranking = {"low": 0, "medium": 1, "high": 2}
+        if ranking.get(solve["max_risk"], 0) < ranking["high"]:
+            # Don't let a coded fix terminal-block the whole solve on the
+            # risk tier — the Coder isn't told the ceiling. Skip with a
+            # note and let the typed catalog keep trying.
+            self.state.notes.append(
+                "coder fix script skipped: `script` is high risk, "
+                f"max-risk is {solve['max_risk']}")
+            self.state.record_dispatch("Coder", "fix",
+                                       "skipped: needs --max-risk high")
+            self._log("coder: fix script needs --max-risk high — skipped")
+            return
+        try:
+            params = remediation.parse_params(
+                "script", {"language": language, "script": script})
+            plan = remediation.make_plan(self.provider, self._ref,
+                                         "script", params)
+        except (remediation.RemediationError, ProviderError) as exc:
+            self.state.notes.append(f"coder fix rejected by catalog: {exc}")
+            self.state.record_dispatch("Coder", "fix",
+                                       f"rejected: {str(exc)[:60]}")
+            self._log(f"coder: fix rejected — {exc}")
+            return
+        from dataclasses import asdict
+
+        digest = remediation.script_hash(language, script)
+        proposal = {
+            "action": "script",
+            "params": dict(params),
+            "risk": plan.risk,
+            "rationale": coder_proposal.get("rationale", ""),
+            "expected_effect": coder_proposal.get("rationale", ""),
+            "confidence": 0.0,
+            "plan": asdict(plan),
+            "reversal": None,
+            "validated": True,
+        }
+        solve["final_proposal"] = proposal
+        self.state.record_dispatch("Coder", "fix",
+                                   f"script {digest[:8]} risk=high")
+        self._commit(f"coder: proposed fix script {digest[:8]}")
+        self._apply_solve_proposal(proposal)
 
     def _do_specialist(self, ctx, specialty: str, instruction: str) -> None:
         """Spawn (or re-consult) a domain specialist (Phase 15B — HLD §19.3).
@@ -697,6 +765,14 @@ class InvestigationEngine:
             # Catalog rejection was already recorded by propose_remediation.
             return
 
+        self._apply_solve_proposal(proposal)
+
+    def _apply_solve_proposal(self, proposal: dict) -> None:
+        """Apply one validated proposal inside the solve loop and classify
+        the outcome (terminal vs. keep-going). Shared by the Remediator's
+        ``fix`` action and the Coder's ``purpose:"fix"`` translation (16B).
+        """
+        solve = self._solve
         applied = self.apply_remediation(
             proposal, max_risk=solve["max_risk"],
             verify_wait=solve["verify_wait"])

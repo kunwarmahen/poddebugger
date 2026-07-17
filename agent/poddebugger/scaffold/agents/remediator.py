@@ -63,6 +63,11 @@ _PARAM_HINTS: dict[str, str] = {
         "command (string) — runs inside the target container via `sh -c`. "
         "Output is captured and returned. HIGH RISK: no automatic reversal."
     ),
+    "script": (
+        "language (bash|python), script (string body) — runs inside the "
+        "target container; output captured, recovery verified afterwards. "
+        "HIGH RISK: no automatic reversal."
+    ),
 }
 
 
@@ -81,10 +86,13 @@ def catalog_menu(platform: str) -> str:
             f"    purpose: {spec.description}\n"
             f"    params:  {params}"
         )
-    if "shell" in actions:
+    freeform = [f"`{n}`" for n in ("shell", "script") if n in actions]
+    if freeform:
+        names = " / ".join(freeform)
         lines.append(
-            "\nNOTE: `shell` is freeform — prefer any typed action that fits the "
-            "diagnosis. Use `shell` only when no typed action will do."
+            f"\nNOTE: {names} is freeform — prefer any typed action that "
+            f"fits the diagnosis. Use {names} only when no typed action "
+            "will do."
         )
     return "\n".join(lines)
 

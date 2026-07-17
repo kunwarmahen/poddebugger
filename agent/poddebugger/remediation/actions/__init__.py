@@ -8,7 +8,9 @@ import os
 from ..catalog import CATALOG, ActionSpec
 from . import basic, resources, spec_changes  # noqa: E402
 from . import shell  # noqa: E402  (defines enable_shell_action; registers nothing)
+from . import script  # noqa: E402  (defines enable_script_action; registers nothing)
 from .shell import _SHELL_ENV_FLAG, enable_shell_action
+from .script import _SCRIPT_ENV_FLAG, enable_script_action
 
 CATALOG.update({
     "restart": ActionSpec(
@@ -71,8 +73,10 @@ CATALOG.update({
 
 
 # Auto-enable from the environment so users don't have to thread
-# `--allow-shell` through every invocation in scripted setups. Runs
-# AFTER the registrations above so `shell` keeps its original position
-# (last) in the catalog ordering.
+# `--allow-shell` / `--allow-script` through every invocation in
+# scripted setups. Runs AFTER the registrations above so the opt-in
+# actions keep their position (last) in the catalog ordering.
 if os.environ.get(_SHELL_ENV_FLAG, "").strip().lower() in ("1", "true", "yes"):
     enable_shell_action()
+if os.environ.get(_SCRIPT_ENV_FLAG, "").strip().lower() in ("1", "true", "yes"):
+    enable_script_action()

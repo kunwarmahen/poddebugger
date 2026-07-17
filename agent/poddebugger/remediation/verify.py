@@ -13,7 +13,12 @@ from ..providers.base import ContainerPlatform, ProviderError
 # the original ref becomes stale — we mark verification as "unknown" rather
 # than attempt a brittle controller-walk in this iteration.
 _VERIFY_SAME_REF = {"restart", "set-resources", "adjust-probe", "scale", "rollback",
-                    "set-env", "set-image", "recreate"}
+                    "set-env", "set-image", "recreate",
+                    # 16B: an exec doesn't replace the container, so the
+                    # same ref stays observable on both platforms — and a
+                    # coded fix's whole point in the solve loop is that
+                    # verification is meaningful.
+                    "script"}
 # On Kubernetes these create a *new* pod (different name), so the original ref
 # goes stale exactly like `restart`. On Podman they recreate the container
 # under the SAME name, so re-reading the ref works.

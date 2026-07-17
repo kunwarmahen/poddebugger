@@ -153,6 +153,11 @@ class ActionSpec:
     parse: Callable[[dict], dict]
     plan: Callable[[ContainerPlatform, WorkloadRef, dict], Plan]
     execute: Callable[[ContainerPlatform, WorkloadRef, Plan], ActionResult]
+    # Optional override for the approval-gate descriptor's ``action`` string.
+    # Lets an action scope persistent approval rules finer than its name —
+    # the `script` action (16B) uses "script:<lang>:<hash12>" so a rule
+    # pre-approves exactly one script, never "all scripts".
+    gate_action: Callable[[Plan], str] | None = None
 
 
 
@@ -239,7 +244,8 @@ def execute(
         from ..approvals import ActionDescriptor, is_allowed
         descriptor = ActionDescriptor(
             kind="remediation",
-            action=plan.action,
+            action=(spec.gate_action(plan) if spec.gate_action
+                    else plan.action),
             target=ref,
             risk=plan.risk,
             summary=plan.summary,

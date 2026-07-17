@@ -54,6 +54,11 @@ from .actions.shell import (  # noqa: F401
     enable_shell_action,
     shell_action_enabled,
 )
+from .actions.script import (  # noqa: F401
+    enable_script_action,
+    script_action_enabled,
+    script_hash,
+)
 from .actions.spec_changes import (  # noqa: F401
     _as_str_list,
     _env_list_to_map,

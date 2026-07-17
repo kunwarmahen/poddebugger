@@ -323,6 +323,37 @@ chars) and surfaced in the result. See
 runnable walk-through. The setting can also be enabled with
 `PODDEBUGGER_ALLOW_SHELL=1` for scripted setups.
 
+### Coded fixes — the `script` action (opt-in)
+
+`--allow-script` (or `PODDEBUGGER_ALLOW_SCRIPT=1`) registers `script`, a
+second freeform action: a short **bash or python body** executed inside
+the target container. Two things distinguish it from `shell`:
+
+- **Hash-scoped approval.** The gate descriptor's action is
+  `script:<language>:<hash12>` and the full body is shown in the plan —
+  a persistent rule (`poddebugger approvals add`) pre-approves exactly
+  one script, never "all scripts".
+- **Verified recovery.** An exec doesn't replace the container, so the
+  usual recovery check runs afterwards — which is what makes it usable
+  as a *fix*, not just a probe.
+
+In solve mode with `--coder`, this is the path that lets the agent
+**write its own fix**: a Coder script with `purpose: "fix"` is converted
+into a `script` proposal and routed through the same catalog → gate →
+apply → verify pipeline as any other fix, counted in the attempt trail:
+
+```bash
+poddebugger solve my-broken-container --coder --allow-script --max-risk high
+```
+
+Direct invocation works too:
+
+```bash
+poddebugger remediate web --allow-script --action script \
+    --param language=bash --param script='chmod 600 /app/secret.key' \
+    --confirm
+```
+
 ### Look up known issues (opt-in)
 
 ```bash

@@ -36,6 +36,7 @@ class _SolveProvider(ContainerPlatform):
     def __init__(self):
         self._running = False
         self.run_calls: list[list[str]] = []
+        self.exec_calls: list[list[str]] = []
 
     def preflight(self): pass
 
@@ -80,6 +81,14 @@ class _SolveProvider(ContainerPlatform):
             return cp("app\n")  # restart never fixes this failure
         return cp("")
 
+    # 16B — the `script` action fixes the workload iff the script writes
+    # the GOOD flag (mirrors the set-env recovery rule above).
+    def exec(self, ref, command):
+        self.exec_calls.append(command)
+        if "GOOD" in " ".join(command):
+            self._running = True
+        return "ok\n"
+
 
 class _SolveLLM(LLMClient):
     """Role-dispatched canned JSON. Coordinator actions and Remediator
@@ -88,9 +97,11 @@ class _SolveLLM(LLMClient):
     name = "solve-scripted"
     model_id = "scripted-1"
 
-    def __init__(self, coordinator: list[dict], proposals: list[dict]):
+    def __init__(self, coordinator: list[dict], proposals: list[dict],
+                 coder: list[dict] | None = None):
         self._coord = list(coordinator)
         self._proposals = list(proposals)
+        self._coder = list(coder or [])
         self.remediator_calls = 0
         self.role_calls: list[str] = []
 
@@ -135,6 +146,11 @@ class _SolveLLM(LLMClient):
             self.role_calls.append("Prober")
             return json.dumps({"probe": "recheck_status",
                                "reason": "confirm the exit state"})
+        if "ROLE: Coder" in system:
+            self.role_calls.append("Coder")
+            if self._coder:
+                return json.dumps(self._coder.pop(0))
+            return json.dumps({"script": "", "reason": "nothing to write"})
         if "ROLE: Auditor" in system:
             self.role_calls.append("Auditor")
             return json.dumps({"assessment": "sound", "critiques": []})
@@ -375,6 +391,74 @@ class WallClockTest(unittest.TestCase):
         # bookends (the run always ends with a diagnosis).
         self.assertIn("Scout", llm.role_calls)
         self.assertIn("Reporter", llm.role_calls)
+
+
+CODE = {"action": "code", "target": "",
+        "instruction": "write a fix that sets the GOOD flag",
+        "reason": "no typed action fits"}
+CODER_FIX = {"language": "bash", "script": "echo GOOD > /etc/flag",
+             "purpose": "fix", "rationale": "write the flag the app wants"}
+
+
+class CoderFixTest(unittest.TestCase):
+    """16B — Coder purpose:"fix" scripts route through the `script`
+    catalog action inside the solve loop."""
+
+    def setUp(self):
+        from poddebugger import remediation
+        remediation.CATALOG.pop("script", None)
+        remediation.enable_script_action()
+
+    def tearDown(self):
+        from poddebugger import remediation
+        remediation.CATALOG.pop("script", None)
+
+    def test_coder_fix_script_resolves_the_solve(self):
+        llm = _SolveLLM([ANALYZE, CODE], [], coder=[CODER_FIX])
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = _engine(llm, base=Path(tmp), coder_enabled=True)
+            out = eng.solve(REF, max_risk="high", verify_wait=1)
+        self.assertEqual(out["outcome"], "resolved")
+        self.assertEqual(len(out["attempts"]), 1)
+        self.assertEqual(out["attempts"][0]["proposal"]["action"], "script")
+        # The script ran in the TARGET via provider.exec, not a sandbox.
+        self.assertEqual(eng.provider.exec_calls,
+                         [["sh", "-c", "echo GOOD > /etc/flag"]])
+        # No Remediator involvement — the Coder's fix was the attempt.
+        self.assertEqual(llm.remediator_calls, 0)
+
+    def test_coder_fix_needs_max_risk_high(self):
+        llm = _SolveLLM([ANALYZE, CODE, DONE], [], coder=[CODER_FIX])
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = _engine(llm, base=Path(tmp), coder_enabled=True)
+            out = eng.solve(REF, max_risk="medium", verify_wait=1)
+        # Skipped with a note — NOT a terminal `blocked`; the loop went on
+        # (done -> fix coercion consulted the Remediator, which had no idea).
+        self.assertEqual(eng.provider.exec_calls, [])
+        self.assertNotEqual(out["outcome"], "blocked")
+        self.assertTrue(any("needs --max-risk high" in n or
+                            "max-risk is medium" in n
+                            for n in eng.state.notes))
+
+    def test_coder_fix_without_allow_script_is_skipped(self):
+        from poddebugger import remediation
+        remediation.CATALOG.pop("script", None)  # disabled for this test
+        llm = _SolveLLM([ANALYZE, CODE, DONE], [], coder=[CODER_FIX])
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = _engine(llm, base=Path(tmp), coder_enabled=True)
+            out = eng.solve(REF, max_risk="high", verify_wait=1)
+        self.assertEqual(eng.provider.exec_calls, [])
+        self.assertEqual(out["attempts"], [])
+        self.assertTrue(any("--allow-script" in n for n in eng.state.notes))
+
+    def test_coder_fix_denied_by_gate_is_terminal_refusal(self):
+        llm = _SolveLLM([ANALYZE, CODE], [], coder=[CODER_FIX])
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = _engine(llm, base=Path(tmp), coder_enabled=True,
+                          gate=DenyGate())
+            out = eng.solve(REF, max_risk="high", verify_wait=1)
+        self.assertEqual(out["outcome"], "refused")
+        self.assertEqual(eng.provider.exec_calls, [])
 
 
 class SolveModeGatingTest(unittest.TestCase):

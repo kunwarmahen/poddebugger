@@ -608,6 +608,16 @@ def build_parser() -> argparse.ArgumentParser:
              "invoke it directly. Equivalent to setting PODDEBUGGER_ALLOW_SHELL=1.",
     )
     a.add_argument(
+        "--allow-script",
+        action="store_true",
+        help="register the freeform `script` catalog action (bash/python "
+             "body executed INSIDE the target container) for this run. Off "
+             "by default; risk high, so auto-apply also needs --max-risk "
+             "high. In solve mode, lets the Coder agent's purpose:\"fix\" "
+             "scripts execute through the catalog + gate. Equivalent to "
+             "PODDEBUGGER_ALLOW_SCRIPT=1.",
+    )
+    a.add_argument(
         "--coder",
         action="store_true",
         help="enable the Coder agent — it may write a short bash/python "
@@ -732,6 +742,14 @@ def build_parser() -> argparse.ArgumentParser:
              "PODDEBUGGER_ALLOW_SHELL=1.",
     )
     s.add_argument(
+        "--allow-script",
+        action="store_true",
+        help="register the freeform `script` action (bash/python executed "
+             "inside the target; needs --max-risk high). With --coder, "
+             "lets the Coder's fix scripts execute through the catalog + "
+             "hash-scoped gate. Equivalent to PODDEBUGGER_ALLOW_SCRIPT=1.",
+    )
+    s.add_argument(
         "--coder",
         action="store_true",
         help="enable the Coder agent (sandboxed probe scripts; every "
@@ -831,6 +849,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="register the freeform `shell` action in the catalog for this "
              "run, so `--action shell --param command=...` works. Off by "
              "default. Equivalent to setting PODDEBUGGER_ALLOW_SHELL=1.",
+    )
+    r.add_argument(
+        "--allow-script",
+        action="store_true",
+        help="register the freeform `script` action in the catalog for "
+             "this run, so `--action script --param language=bash "
+             "--param script=...` works. Off by default. Equivalent to "
+             "setting PODDEBUGGER_ALLOW_SCRIPT=1.",
     )
     _add_approval_flags(r)
     r.set_defaults(func=_cmd_remediate)
@@ -1225,6 +1251,8 @@ def main(argv: list[str] | None = None) -> int:
     effective_argv = sys.argv[1:] if argv is None else argv
     if "--allow-shell" in effective_argv:
         remediation.enable_shell_action()
+    if "--allow-script" in effective_argv:
+        remediation.enable_script_action()
     parser = build_parser()
     args = parser.parse_args(argv)
     return args.func(args)
