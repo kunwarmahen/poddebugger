@@ -271,3 +271,128 @@ class ExperienceStore:
             except OSError:
                 pass
         return len(files)
+
+
+# --- the script toolbox (Stage 16D — HLD §20.6) -------------------------------
+#
+# 15A for code: a Coder script that executed cleanly in a run that reached
+# a verified outcome is remembered as a *tool*, keyed by the same failure
+# signature, and recalled into the Coder's prompt on similar incidents.
+# Recall grants nothing — the hash-scoped approval gate still runs; a
+# previously approved tool re-runs without a new prompt only if the human
+# persisted that rule.
+
+
+@dataclass
+class ToolRecord:
+    """One remembered script: what it is, where it helped, how often."""
+
+    id: str
+    created: str
+    language: str
+    script: str
+    script_hash: str           # sha256 over "<language>\n<script>"
+    purpose: str = "probe"     # probe | fix
+    platform: str = ""
+    classification: str = ""
+    keywords: list[str] = field(default_factory=list)
+    uses: int = 1              # runs in which this script executed cleanly
+    wins: int = 0              # of those, runs that ended resolved/recovered
+
+    def to_dict(self) -> dict:
+        return dataclasses.asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "ToolRecord":
+        known = {f.name for f in dataclasses.fields(cls)}
+        return cls(**{k: v for k, v in d.items() if k in known})
+
+    def recall_line(self) -> str:
+        return (f"[{self.language}, {self.purpose}, used {self.uses}x, "
+                f"{self.wins} wins, hash {self.script_hash[:12]}] "
+                f"for: {self.classification or '(any)'}")
+
+
+def make_tool_record(signature: dict, *, language: str, script: str,
+                     purpose: str) -> ToolRecord | None:
+    """Build a tool record — or None when the script cannot be stored
+    safely. Scripts are executable text, so they cannot be masked the way
+    params are: a body that the redactor would alter (IPs, UUIDs, hex
+    ids, …) is refused outright — refusing beats corrupting."""
+    body = (script or "").strip()
+    if not body or redact_query(body) != body:
+        return None
+    if any(_looks_secret(tok) and "=" in tok
+           for tok in body.replace('"', " ").split()):
+        return None
+    from .remediation import script_hash as _hash
+    return ToolRecord(
+        id=uuid.uuid4().hex[:8],
+        created=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        language=language,
+        script=body,
+        script_hash=_hash(language, body),
+        purpose=purpose if purpose in ("probe", "fix") else "probe",
+        platform=signature.get("platform", ""),
+        classification=signature.get("classification", ""),
+        keywords=list(signature.get("keywords") or []),
+    )
+
+
+def tool_score(record: ToolRecord, signature: dict) -> int:
+    """Deterministic tool similarity: classification +3, platform +1,
+    keyword overlap ≤3 — same recall bar as incidents."""
+    s = 0
+    if record.classification and record.classification == signature.get(
+            "classification"):
+        s += 3
+    if record.platform and record.platform == signature.get("platform"):
+        s += 1
+    overlap = set(record.keywords) & set(signature.get("keywords") or [])
+    s += min(3, len(overlap))
+    return s
+
+
+class ToolStore(ExperienceStore):
+    """Tools live beside the incidents, under ``<experience>/tools/``.
+    Same one-JSON-per-record layout, cap, and pruning."""
+
+    def __init__(self, base: Path | str | None = None,
+                 max_records: int = DEFAULT_MAX_RECORDS):
+        root = Path(base) if base else default_store_dir()
+        super().__init__(root / "tools", max_records=max_records)
+
+    def load_all(self) -> list[ToolRecord]:  # type: ignore[override]
+        records = []
+        for f in reversed(self._files()):
+            try:
+                records.append(ToolRecord.from_dict(json.loads(f.read_text())))
+            except (OSError, ValueError, TypeError):
+                continue
+        return records
+
+    def find_similar(self, signature: dict,  # type: ignore[override]
+                     k: int = DEFAULT_RECALL_K) -> list[tuple[ToolRecord, int]]:
+        scored = [(rec, tool_score(rec, signature)) for rec in self.load_all()]
+        scored = [x for x in scored if x[1] >= MIN_RECALL_SCORE]
+        scored.sort(key=lambda x: (x[1], x[0].wins, x[0].uses), reverse=True)
+        return scored[:k]
+
+    def save_or_bump(self, record: ToolRecord, *, win: bool) -> Path | None:
+        """Persist a new tool, or bump uses/wins on the existing record
+        with the same script hash. Best-effort like ``save``."""
+        for f in self._files():
+            try:
+                existing = ToolRecord.from_dict(json.loads(f.read_text()))
+            except (OSError, ValueError, TypeError):
+                continue
+            if existing.script_hash == record.script_hash:
+                existing.uses += 1
+                existing.wins += int(win)
+                try:
+                    f.write_text(json.dumps(existing.to_dict(), indent=2))
+                    return f
+                except OSError:
+                    return None
+        record.wins = int(win)
+        return self.save(record)

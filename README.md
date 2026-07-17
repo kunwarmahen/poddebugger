@@ -228,6 +228,14 @@ don't experiment with side-effecting workloads.
 poddebugger solve my-broken-container --max-risk medium --experiments
 ```
 
+Two more solve-mode helpers: `--ask` prompts you mid-run (hidden input
+for secret-looking keys) when a fix needs a value you didn't supply via
+`--context`, instead of stopping. And with `--learn --coder`, scripts
+that ran cleanly in successful runs are remembered as **tools**
+(redacted-or-refused, deduped by hash, `poddebugger experience list
+--tools`) and offered back to the Coder on similar incidents — recall
+grants nothing, every script still passes the approval gate.
+
 ### Apply a catalog action directly
 
 ```bash

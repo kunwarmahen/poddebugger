@@ -303,12 +303,15 @@ the Librarian. Embeddings/RAG can come later behind an extra, like
 
 ### 4.8 Autonomous solve loop — promoted to Phase 16 (HLD §20)
 
-> Status: designed 2026-07-15 (HLD §20, TODO.md Phase 16). **16A, 16B,
-> and 16C built + live-verified 2026-07-17** (`poddebugger solve` with
-> fix-in-the-loop, budgets, auto-rollback, findings-stable guard; the
-> `script` action + Coder purpose:"fix" translation; disposable-clone
-> experiments with proven-candidate handoff — Podman, K8s clone still
-> open; suite 444). 16D–16E not yet built.
+> Status: designed 2026-07-15 (HLD §20, TODO.md Phase 16). **ALL FIVE
+> STAGES BUILT 2026-07-17** (16A–16C live-verified; 16D–16E
+> offline-tested): `poddebugger solve` with fix-in-the-loop, budgets,
+> auto-rollback, findings-stable guard; the `script` action + Coder
+> purpose:"fix" translation; disposable-clone experiments with
+> proven-candidate handoff (Podman; K8s clone still open); the script
+> toolbox riding `--learn`; `solve --ask` interactive context. Suite
+> 460. Phase 16 is **complete** except the K8s clone and two
+> live-verification niceties (TODO tracks).
 
 The "keep trying until it's fixed" mode the current architecture stops
 short of: investigation and remediation unify into one Coordinator loop
@@ -415,7 +418,7 @@ what remains:
 | 3 | ~~16B coded fixes (`script` action)~~ ✅ 2026-07-17 | "writes own code to fix" | M |
 | 4 | ~~16C experiments on clones~~ ✅ 2026-07-17 (Podman; K8s clone open) | "tries different things" safely | M |
 | 5 | 1.2 operator `spec.context` | small; also blocks operator-solve | S |
-| 6 | 16D script toolbox + 16E `--ask` | compounding + convenience | S |
+| 6 | ~~16D script toolbox + 16E `--ask`~~ ✅ 2026-07-17 | compounding + convenience | S |
 | 7 | 2.4 ruff + mypy CI, 1.3 `--context-secret`, 3.5 LLM retry | hygiene batch | S |
 | 8 | 1.4 Phase 14 build-image | natural follow-on after 16C | L |
 

@@ -140,6 +140,7 @@ class InvestigationEngine:
         coder_image: str | None = None,
         experiments_enabled: bool = False,
         max_experiments: int = experiment.DEFAULT_MAX_EXPERIMENTS,
+        ask_context=None,
     ):
         self.provider = provider
         # Accept either a single client (all roles) or a per-role resolver.
@@ -166,6 +167,17 @@ class InvestigationEngine:
             from ..experience import ExperienceStore
 
             self._exp_store = ExperienceStore()
+        # Stage 16D — the script toolbox rides --learn: successful Coder
+        # scripts are remembered as tools and recalled into the Coder's
+        # prompt on similar incidents. Recall grants nothing — the
+        # hash-scoped gate still runs.
+        self._tool_store = None
+        if learning_enabled:
+            from ..experience import ToolStore
+
+            self._tool_store = ToolStore()
+        self._tool_candidates: list[dict] = []
+        self._recalled_tools: list = []
         # Phase 15B — on-the-fly specialist agents. A Specialist is advisory
         # only (ordinary Agent, no probes/actions), so enabling this adds no
         # new capabilities — just dynamically composed prompts, budgeted per
@@ -183,6 +195,12 @@ class InvestigationEngine:
         self.experiments_enabled = experiments_enabled
         self.max_experiments = max_experiments
         self._experiments_run = 0
+        # Stage 16E — optional callable(list-of-{key,reason}) -> dict|None.
+        # When set (CLI --ask on a TTY), a needs_context stop becomes a
+        # question to the human instead of the end of the run; answers
+        # merge into self.context and the loop continues. Declarative
+        # --context stays the default path (13C's decision).
+        self._ask_context = ask_context
         # The Librarian formulates queries; this backend runs them. Default
         # noop keeps the engine air-gap safe (HLD §13.3).
         self.search_backend: SearchBackend = (
@@ -558,7 +576,11 @@ class InvestigationEngine:
         WHAT to run; the engine owns the safety boundary — the approval
         gate sees the full script, and execution happens in a sibling
         sandbox container, never inside the target."""
-        proposal = self._run("Coder", ctx, instruction=instruction)
+        extras = {}
+        if self._recalled_tools:
+            extras["recalled_tools"] = self._recalled_tools
+        proposal = self._run("Coder", ctx, instruction=instruction,
+                             extras=extras)
         if not proposal or not isinstance(proposal, dict):
             return
         script = (proposal.get("script") or "").strip()
@@ -612,6 +634,9 @@ class InvestigationEngine:
                                        f"failed: {result.error[:60]}")
             self._log(f"coder: failed — {result.error}")
             return
+        if result.exit_code == 0:
+            self._tool_candidates.append({
+                "language": language, "script": script, "purpose": purpose})
         detail = (f"{language} script (exit {result.exit_code}):\n{script}\n"
                   f"--- output ---\n{result.output or '(no output)'}")
         self.state.add_evidence(
@@ -741,6 +766,11 @@ class InvestigationEngine:
                                    f"script {digest[:8]} risk=high")
         self._commit(f"coder: proposed fix script {digest[:8]}")
         self._apply_solve_proposal(proposal)
+        applied = (solve["attempts"][-1].get("applied") or {}) \
+            if solve["attempts"] else {}
+        if applied.get("executed"):
+            self._tool_candidates.append({
+                "language": language, "script": script, "purpose": "fix"})
 
     def _do_specialist(self, ctx, specialty: str, instruction: str) -> None:
         """Spawn (or re-consult) a domain specialist (Phase 15B — HLD §19.3).
@@ -860,6 +890,20 @@ class InvestigationEngine:
         if action == "none":
             nc = proposal.get("needs_context")
             if nc:
+                # 16E — ask the human mid-run when a prompter is wired in.
+                if self._ask_context is not None:
+                    try:
+                        values = self._ask_context(nc)
+                    except Exception:  # noqa: BLE001 — a broken prompter ends the run cleanly
+                        values = None
+                    if values:
+                        self.context.update(values)
+                        self.state.record_dispatch(
+                            "Remediator", "context supplied",
+                            ", ".join(sorted(values)))
+                        self._log(f"fix: user supplied context for "
+                                  f"{sorted(values)} — continuing")
+                        return
                 solve["outcome"] = "needs_context"
                 solve["needs_context"] = nc
                 solve["terminal"] = True
@@ -1198,6 +1242,8 @@ class InvestigationEngine:
                                       max_risk=max_risk, verify_wait=verify_wait)
         if apply and self.learning_enabled and self._exp_store is not None:
             self._record_experience(diagnosis, result)
+        if apply:
+            self._record_tools(result.get("outcome", ""))
         return result
 
     # --- unified solve loop (Phase 16A) --------------------------------------
@@ -1265,6 +1311,7 @@ class InvestigationEngine:
             result["needs_context"] = solve["needs_context"]
         if self.learning_enabled and self._exp_store is not None:
             self._record_experience(diagnosis, result)
+        self._record_tools(outcome)
         return result
 
     def _remediate_loop(self, diagnosis: Diagnosis, *, apply: bool = False,
@@ -1393,6 +1440,23 @@ class InvestigationEngine:
         self.state.record_dispatch("Historian", "recall",
                                    f"{len(matches)} similar past incidents")
         self._log(f"historian: recalled {len(matches)} past incidents")
+        # 16D — matching tools go to the Coder's prompt (via _do_code
+        # extras), not into the shared Evidence: a script body is agent
+        # working material, not a finding.
+        if self._tool_store is not None:
+            try:
+                tools = self._tool_store.find_similar(self._signature)
+            except Exception as exc:  # noqa: BLE001 — non-critical
+                self.state.notes.append(f"tool recall failed: {exc}")
+                tools = []
+            self._recalled_tools = [rec for rec, _ in tools]
+            if self._recalled_tools:
+                self.state.record_dispatch(
+                    "Historian", "tools",
+                    f"{len(self._recalled_tools)} scripts from similar "
+                    "incidents")
+                self._log(f"historian: recalled {len(self._recalled_tools)} "
+                          "past scripts")
         if matches:
             self._commit(f"historian: recalled {len(matches)} past incidents")
 
@@ -1432,6 +1496,32 @@ class InvestigationEngine:
             if self.state is not None:
                 self.state.record_dispatch("Historian", "record", rec.id)
             self._log(f"historian: recorded {rec.id} ({rec.outcome}) -> {saved}")
+
+    def _record_tools(self, outcome: str) -> None:
+        """Persist this run's clean-exit Coder scripts as tools (16D).
+        Best-effort; a script the redactor would alter is refused by
+        ``make_tool_record`` and simply not remembered."""
+        if self._tool_store is None or not self._tool_candidates:
+            return
+        from .. import experience
+
+        win = outcome in ("resolved", "recovered")
+        saved = 0
+        for cand in self._tool_candidates:
+            try:
+                sig = self._signature or {}
+                rec = experience.make_tool_record(
+                    sig, language=cand["language"], script=cand["script"],
+                    purpose=cand["purpose"])
+                if rec is not None and self._tool_store.save_or_bump(
+                        rec, win=win):
+                    saved += 1
+            except Exception as exc:  # noqa: BLE001 — the store is non-critical
+                self._log(f"historian: tool record failed — {exc}")
+        if saved and self.state is not None:
+            self.state.record_dispatch("Historian", "record tools",
+                                       f"{saved} script(s)")
+            self._log(f"historian: recorded {saved} tool script(s)")
 
     def _record_failed_fix(self, proposal: dict, verification: dict) -> None:
         outcome = verification.get("outcome", "unknown")
@@ -1494,6 +1584,8 @@ class InvestigationEngine:
         self._specialists = {}
         self._scripts_run = set()
         self._experiments_run = 0
+        self._tool_candidates = []
+        self._recalled_tools = []
         ctx = collect(self.provider, ref, log_lines=self.log_lines)
 
         state = InvestigationState(target=str(ref), platform=ref.platform)

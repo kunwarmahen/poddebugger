@@ -70,6 +70,20 @@ class Coder(ActionAgent):
 
     def build_user_prompt(self, ac: AgentContext) -> str:
         state = ac.state
+        # 16D — scripts remembered from similar past incidents. Reuse or
+        # adapt; the approval gate still sees whatever actually runs.
+        tools_block = ""
+        tools = ac.extras.get("recalled_tools") or []
+        if tools:
+            rendered = []
+            for t in tools:
+                body = t.script if len(t.script) <= 800 else t.script[:800] + "\n…"
+                rendered.append(f"- {t.recall_line()}\n{body}")
+            tools_block = (
+                "Scripts that ran on similar past incidents (reuse or "
+                "adapt one if it fits — do not force it):\n"
+                + "\n".join(rendered) + "\n\n"
+            )
         return (
             f"Classification: {state.classification or '(unknown)'}\n\n"
             f"Open hypotheses:\n"
@@ -81,7 +95,8 @@ class Coder(ActionAgent):
                          lambda f: f"{f.id}: {f.statement}")
             + "\n\n"
             f"Evidence so far:\n{evidence_block(state)}\n\n"
-            f"The Coordinator's question: {ac.instruction or '(use your judgement)'}\n\n"
+            + tools_block
+            + f"The Coordinator's question: {ac.instruction or '(use your judgement)'}\n\n"
             "Write ONE script that answers it — or return an empty script "
             "if none would help."
         )

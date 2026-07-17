@@ -377,6 +377,49 @@ class NeedsContextTest(unittest.TestCase):
         self.assertEqual(out["attempts"], [])
 
 
+NEEDS_CONTEXT = {"action": "none", "reason": "missing value",
+                 "needs_context": [{"key": "APP_TOKEN",
+                                    "reason": "needed for set-env"}]}
+
+
+class AskContextTest(unittest.TestCase):
+    """16E — with an ask_context prompter wired in, needs_context becomes
+    a question instead of the end of the run."""
+
+    def test_supplied_value_continues_the_loop(self):
+        asked = []
+
+        def prompter(items):
+            asked.append([i["key"] for i in items])
+            return {"APP_TOKEN": "secret123"}
+
+        # Remediator: first asks for context, then (seeing it) fixes.
+        llm = _SolveLLM([ANALYZE, FIX, FIX], [NEEDS_CONTEXT, GOOD_FIX])
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = _engine(llm, base=Path(tmp), ask_context=prompter)
+            out = eng.solve(REF, max_risk="medium", verify_wait=1)
+        self.assertEqual(out["outcome"], "resolved")
+        self.assertEqual(asked, [["APP_TOKEN"]])
+        self.assertEqual(eng.context.get("APP_TOKEN"), "secret123")
+        # asking did not consume a fix attempt
+        self.assertEqual(len(out["attempts"]), 1)
+
+    def test_declined_prompt_is_terminal_needs_context(self):
+        llm = _SolveLLM([ANALYZE, FIX], [NEEDS_CONTEXT])
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = _engine(llm, base=Path(tmp),
+                          ask_context=lambda items: None)
+            out = eng.solve(REF, max_risk="medium", verify_wait=1)
+        self.assertEqual(out["outcome"], "needs_context")
+
+    def test_no_prompter_keeps_the_16a_behavior(self):
+        llm = _SolveLLM([ANALYZE, FIX], [NEEDS_CONTEXT])
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = _engine(llm, base=Path(tmp))
+            out = eng.solve(REF, max_risk="medium", verify_wait=1)
+        self.assertEqual(out["outcome"], "needs_context")
+
+
 class WallClockTest(unittest.TestCase):
     def test_expired_wall_budget_stops_the_loop_before_iteration_one(self):
         llm = _SolveLLM([ANALYZE, FIX], [GOOD_FIX])

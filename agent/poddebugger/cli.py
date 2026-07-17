@@ -200,6 +200,8 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
             max_experiments=(args.experiments
                              if getattr(args, "experiments", None) is not None
                              else 2),
+            ask_context=(_prompt_for_context
+                         if getattr(args, "ask", False) else None),
         )
         if solving:
             solve_outcome = engine.solve(
@@ -265,6 +267,37 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
               f"{st.iteration} iterations, {len(st.confirmed_findings)} findings; "
               f"trail: {engine.workspace.path})")
     return 0
+
+
+def _prompt_for_context(items: list) -> dict | None:
+    """16E — TTY prompter the engine calls on ``needs_context`` when
+    ``--ask`` is set. Hidden input for secret-looking keys; any aborted
+    or empty answer cancels (the run then ends with the usual
+    needs_context outcome and re-run hint)."""
+    if not sys.stdin.isatty():
+        return None
+    import getpass
+
+    from .remediation import _looks_secret
+
+    print("\nThe fix needs values you must supply:")
+    out: dict = {}
+    for item in items or []:
+        key = str(item.get("key") or "").strip()
+        if not key:
+            continue
+        reason = str(item.get("reason") or "").strip()
+        label = f"  {key} ({reason}): " if reason else f"  {key}: "
+        try:
+            value = (getpass.getpass(label) if _looks_secret(key)
+                     else input(label))
+        except (EOFError, KeyboardInterrupt):
+            print("  (cancelled)")
+            return None
+        if not value:
+            return None
+        out[key] = value
+    return out or None
 
 
 def _parse_context(items) -> dict:
@@ -750,6 +783,14 @@ def build_parser() -> argparse.ArgumentParser:
              "captured reversal between attempts",
     )
     s.add_argument(
+        "--ask",
+        action="store_true",
+        help="on a TTY, prompt for values the fix needs (db password, "
+             "image name, …) mid-run instead of stopping with "
+             "needs_context. Secret-looking keys use hidden input. "
+             "Declarative --context remains the default path.",
+    )
+    s.add_argument(
         "--allow-shell",
         action="store_true",
         help="register the freeform `shell` action in the catalog for this "
@@ -1033,7 +1074,23 @@ def _build_approvals_parser(sub) -> None:
 
 
 def _cmd_experience_list(args: argparse.Namespace) -> int:
-    from .experience import ExperienceStore
+    from .experience import ExperienceStore, ToolStore
+
+    if getattr(args, "tools", False):
+        tstore = ToolStore()
+        tools = tstore.load_all()
+        if args.json:
+            print(json.dumps({"path": str(tstore.path),
+                              "tools": [t.to_dict() for t in tools]}, indent=2))
+            return 0
+        if not tools:
+            print(f"(no remembered scripts — {tstore.path})")
+            return 0
+        print(f"# {tstore.path}")
+        for t in tools:
+            first = next((l for l in t.script.splitlines() if l.strip()), "")
+            print(f"  {t.created}  {t.id}  {t.recall_line()}  — {first[:50]}")
+        return 0
 
     store = ExperienceStore()
     records = store.load_all()
@@ -1053,8 +1110,13 @@ def _cmd_experience_list(args: argparse.Namespace) -> int:
 
 
 def _cmd_experience_clear(args: argparse.Namespace) -> int:
-    from .experience import ExperienceStore
+    from .experience import ExperienceStore, ToolStore
 
+    if getattr(args, "tools", False):
+        tstore = ToolStore()
+        removed = tstore.clear()
+        print(f"removed {removed} tool script(s) from {tstore.path}")
+        return 0
     store = ExperienceStore()
     removed = store.clear()
     print(f"removed {removed} record(s) from {store.path}")
@@ -1071,9 +1133,13 @@ def _build_experience_parser(sub) -> None:
 
     ex_list = ex_sub.add_parser("list", help="show remembered incidents")
     ex_list.add_argument("--json", action="store_true")
+    ex_list.add_argument("--tools", action="store_true",
+                         help="show the script toolbox (16D) instead")
     ex_list.set_defaults(func=_cmd_experience_list)
 
     ex_clear = ex_sub.add_parser("clear", help="delete every remembered incident")
+    ex_clear.add_argument("--tools", action="store_true",
+                          help="clear the script toolbox (16D) instead")
     ex_clear.set_defaults(func=_cmd_experience_clear)
 
 
