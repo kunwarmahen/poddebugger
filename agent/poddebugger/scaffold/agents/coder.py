@@ -90,7 +90,7 @@ class Coder(ActionAgent):
             + list_block(state.hypotheses,
                          lambda h: f"{h.id}: {h.statement} [{h.status}]")
             + "\n\n"
-            f"Confirmed findings:\n"
+            "Confirmed findings:\n"
             + list_block(state.confirmed_findings,
                          lambda f: f"{f.id}: {f.statement}")
             + "\n\n"

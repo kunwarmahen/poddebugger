@@ -38,7 +38,7 @@ class Auditor(Agent):
             f"Confirmed findings:\n"
             + list_block(state.confirmed_findings,
                          lambda f: f"{f.id}: {f.statement} ({f.confidence:.0%})") + "\n\n"
-            f"Ruled out:\n"
+            "Ruled out:\n"
             + list_block(state.ruled_out, lambda r: f"{r.id}: {r.statement}") + "\n\n"
             f"Evidence:\n{evidence_block(state)}\n\n"
             "Audit the investigation."

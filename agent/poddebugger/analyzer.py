@@ -4,7 +4,7 @@ from __future__ import annotations
 
 # ``_extract_json`` is framework code — re-exported below for backward compat.
 from .framework.json_utils import extract_json as _extract_json
-from .llm.base import LLMClient, LLMError
+from .llm.base import LLMClient
 from .models import Diagnosis, DiagnosticContext, Fix
 from .prompts import SYSTEM_PROMPT, build_user_prompt
 

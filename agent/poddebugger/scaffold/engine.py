@@ -43,8 +43,8 @@ from .agents import (
 from . import experiment, sandbox
 from .llms import AgentLLMs
 from .probes import PROBE_MENU, run_probe
-from .search import NoopBackend, SearchBackend, SearchError, get_backend, redact_query
-from .state import Finding, Hypothesis, InvestigationState
+from .search import NoopBackend, SearchBackend, SearchError, redact_query
+from .state import Hypothesis, InvestigationState
 from .workspace import Workspace
 
 _PROBE_NAMES = {p.name for p in PROBE_MENU}
@@ -477,7 +477,7 @@ class InvestigationEngine:
             for hyp in new_hyps:
                 if self._budget_ok():
                     self._verify(ctx, hyp)
-            lead = next((l for l in self.state.leads if l.id == target), None)
+            lead = next((x for x in self.state.leads if x.id == target), None)
             if lead:
                 lead.status = "pursued"
             return

@@ -42,3 +42,25 @@ jobs:
       - name: Test
         run: go test ./...
         working-directory: controller
+
+  lint:
+    name: Lint & types
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install linters
+        run: pip install ruff mypy
+      - name: ruff (agent)
+        run: ruff check agent/poddebugger
+      - name: ruff (inquiro)
+        run: ruff check inquiro/inquiro
+      - name: mypy (inquiro)
+        run: mypy --ignore-missing-imports inquiro/inquiro
+      # Advisory until the agent package is mypy-clean (§2.4: flip to
+      # required once the error count reaches zero).
+      - name: mypy (agent — advisory)
+        run: mypy --ignore-missing-imports agent/poddebugger
+        continue-on-error: true

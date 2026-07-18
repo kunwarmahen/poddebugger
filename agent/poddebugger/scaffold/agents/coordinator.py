@@ -50,7 +50,7 @@ class Coordinator(Agent):
         state = ac.state
         iterations_left = int(ac.extras.get("iterations_left", 0))
         actions = ac.extras.get("actions", [])  # list[(name, description)]
-        open_leads = [l for l in state.leads if l.status == "open"]
+        open_leads = [x for x in state.leads if x.status == "open"]
         return (
             f"Available actions:\n{_render_menu(actions)}\n\n"
             f"Iteration {state.iteration} (≈{iterations_left} left).\n"
@@ -58,14 +58,14 @@ class Coordinator(Agent):
             f"Strategy: {state.strategy}\n\n"
             f"Sanity checks:\n{sanity_block(state)}\n\n"
             f"Open leads:\n"
-            + list_block(open_leads, lambda l: f"{l.id}: {l.description}") + "\n\n"
-            f"Hypotheses under review:\n"
+            + list_block(open_leads, lambda x: f"{x.id}: {x.description}") + "\n\n"
+            "Hypotheses under review:\n"
             + list_block(state.hypotheses,
                          lambda h: f"{h.id}: {h.statement} [{h.status}]") + "\n\n"
-            f"Confirmed findings:\n"
+            "Confirmed findings:\n"
             + list_block(state.confirmed_findings,
                          lambda f: f"{f.id}: {f.statement} ({f.confidence:.0%})") + "\n\n"
-            f"Ruled out:\n"
+            "Ruled out:\n"
             + list_block(state.ruled_out, lambda r: f"{r.id}: {r.statement}") + "\n\n"
             "Choose the next action."
         )

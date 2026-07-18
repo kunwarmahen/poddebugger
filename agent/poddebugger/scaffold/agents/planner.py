@@ -28,7 +28,7 @@ class Planner(Agent):
         return (
             f"Classification: {ac.state.classification}\n\n"
             f"Evidence:\n{evidence_block(ac.state)}\n\n"
-            f"Leads:\n" + list_block(ac.state.leads, lambda l: f"{l.id}: {l.description}")
+            f"Leads:\n" + list_block(ac.state.leads, lambda x: f"{x.id}: {x.description}")
         )
 
     def apply(self, ac: AgentContext, response: dict):

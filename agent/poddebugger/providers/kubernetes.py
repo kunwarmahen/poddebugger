@@ -177,7 +177,7 @@ class KubernetesProvider(ContainerPlatform):
 
     def get_workload(self, ref: WorkloadRef) -> Workload:
         pod = self._get_pod(ref)
-        meta, spec, status = pod.get("metadata", {}), pod.get("spec", {}), pod.get("status", {})
+        spec, status = pod.get("spec", {}), pod.get("status", {})
         container = self._target_container(ref, pod)
         ref.container = ref.container or container
 

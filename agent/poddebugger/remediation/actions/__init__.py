@@ -7,8 +7,6 @@ import os
 
 from ..catalog import CATALOG, ActionSpec
 from . import basic, resources, spec_changes  # noqa: E402
-from . import shell  # noqa: E402  (defines enable_shell_action; registers nothing)
-from . import script  # noqa: E402  (defines enable_script_action; registers nothing)
 from .shell import _SHELL_ENV_FLAG, enable_shell_action
 from .script import _SCRIPT_ENV_FLAG, enable_script_action
 

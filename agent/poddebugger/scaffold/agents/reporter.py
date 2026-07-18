@@ -33,10 +33,10 @@ class Reporter(Agent):
             f"Confirmed findings:\n"
             + list_block(state.confirmed_findings,
                          lambda f: f"{f.id}: {f.statement} ({f.confidence:.0%})") + "\n\n"
-            f"Hypotheses still open:\n"
+            "Hypotheses still open:\n"
             + list_block(state.hypotheses,
                          lambda h: f"{h.id}: {h.statement} [{h.status}]") + "\n\n"
-            f"Ruled out:\n"
+            "Ruled out:\n"
             + list_block(state.ruled_out, lambda r: f"{r.id}: {r.statement}") + "\n\n"
             f"Sanity checks:\n{sanity_block(state)}\n\n"
             f"Evidence:\n{evidence_block(state)}\n\n"

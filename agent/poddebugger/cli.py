@@ -1120,7 +1120,7 @@ def _cmd_experience_list(args: argparse.Namespace) -> int:
             return 0
         print(f"# {tstore.path}")
         for t in tools:
-            first = next((l for l in t.script.splitlines() if l.strip()), "")
+            first = next((ln for ln in t.script.splitlines() if ln.strip()), "")
             print(f"  {t.created}  {t.id}  {t.recall_line()}  — {first[:50]}")
         return 0
 

@@ -75,7 +75,7 @@ def _plan_script(provider: ContainerPlatform, ref: WorkloadRef,
         _check_namespace(ref)
     body = params["script"]
     digest = script_hash(params["language"], body)
-    first = next((l for l in body.splitlines() if l.strip()), "")
+    first = next((ln for ln in body.splitlines() if ln.strip()), "")
     return Plan(
         action="script",
         risk="high",

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 
-from ..prompts import PREAMBLE, context_block, evidence_block, list_block
+from ..prompts import PREAMBLE, context_block, list_block
 from .base import Agent, AgentContext
 
 _TEMPLATE = PREAMBLE + """

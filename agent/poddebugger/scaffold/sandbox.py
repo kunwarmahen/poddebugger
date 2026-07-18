@@ -69,7 +69,7 @@ class CodeResult:
 
 def _gate_descriptor(ref: WorkloadRef, language: str, script: str,
                      purpose: str, digest: str) -> ActionDescriptor:
-    first_line = next((l for l in script.splitlines() if l.strip()), "")
+    first_line = next((ln for ln in script.splitlines() if ln.strip()), "")
     return ActionDescriptor(
         kind="code",
         action=f"{language}:{digest[:12]}",

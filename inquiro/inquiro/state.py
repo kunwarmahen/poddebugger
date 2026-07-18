@@ -245,7 +245,7 @@ class InvestigationState:
         section("Sanity checks", self.sanity_checks,
                 lambda s: f"[{s.id}] {s.description} — {s.status}")
         section("Leads", self.leads,
-                lambda l: f"[{l.id}] {l.description} ({l.source}) — {l.status}")
+                lambda x: f"[{x.id}] {x.description} ({x.source}) — {x.status}")
         section("Hypotheses", self.hypotheses,
                 lambda h: f"[{h.id}] {h.statement} — {h.status} ({h.confidence:.0%})")
         section("Confirmed findings", self.confirmed_findings,

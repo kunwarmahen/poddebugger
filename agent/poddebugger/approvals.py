@@ -28,7 +28,7 @@ import enum
 import json
 import os
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional, TextIO
 
@@ -247,7 +247,7 @@ def _render_descriptor(descriptor: ActionDescriptor) -> str:
             body = str(script).splitlines()
             shown = body[:30]
             lines.append(f"  script ({descriptor.plan.get('language', '?')}):")
-            lines.extend(f"    | {l}" for l in shown)
+            lines.extend(f"    | {ln}" for ln in shown)
             if len(body) > len(shown):
                 lines.append(f"    | ... ({len(body) - len(shown)} more lines)")
     lines.append(bar)
