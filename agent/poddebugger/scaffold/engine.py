@@ -358,7 +358,10 @@ class InvestigationEngine:
         for i in range(attempts):
             nudge = "" if i == 0 else "\n\nReturn ONLY a valid JSON object — no prose."
             try:
-                raw = llm.complete(system, user + nudge)
+                # §3.5 — one transport retry with backoff underneath the
+                # parse-level retry: a flaky server restart mid-run should
+                # not degrade the agent.
+                raw = llm.complete_with_retry(system, user + nudge)
             except LLMError as exc:
                 last = exc
                 self._calls += 1

@@ -160,7 +160,15 @@ endpoint taking the analyze args, Go switches via `--brain-url`. Decide
 gRPC-vs-HTTP cross-cutting question in favor of HTTP+JSON (stdlib both
 sides, contract already JSON).
 
-### 3.5 LLM resilience + cost accounting
+### 3.5 LLM resilience + cost accounting — ✅ done (2026-07-17)
+
+> Status: `inquiro.llm` gained `complete_with_retry` (one transport
+> retry, exponential backoff, injectable sleep with late binding) used
+> by the engine's `_call` beneath its parse-level retry, plus an
+> `LLMUsage` accumulator (`record_usage` in the Anthropic/OpenAI
+> clients — the OpenAI client also covers ollama/llamacpp when the
+> server reports usage) and `AgentLLMs.usage_total()` surfaced in the
+> CLI footer when nonzero. `--trace` (2.5) still open.
 Two gaps in the LLM layer: no retry/backoff on transient failures (a flaky
 ollama restart mid-investigation degrades agents unnecessarily — the
 engine tolerates it, but a single retry would often save the run), and no

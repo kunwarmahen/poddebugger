@@ -257,3 +257,50 @@ class LifecyclePointsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LLMRetryAndUsageTest(unittest.TestCase):
+    """§3.5 — transport retry with backoff + token accounting."""
+
+    class _Flaky(LLMClient):
+        name = "flaky"
+        model_id = "flaky-1"
+
+        def __init__(self, fail_first: int):
+            self._failures_left = fail_first
+
+        def complete(self, system, user):
+            if self._failures_left > 0:
+                self._failures_left -= 1
+                raise LLMError("transient")
+            self.record_usage(10, 5)
+            return "ok"
+
+    def test_retry_saves_a_transient_failure(self):
+        client = self._Flaky(fail_first=1)
+        naps = []
+        out = client.complete_with_retry("s", "u", sleep=naps.append)
+        self.assertEqual(out, "ok")
+        self.assertEqual(naps, [2.0])  # one backoff nap
+
+    def test_retries_exhausted_reraises(self):
+        client = self._Flaky(fail_first=3)
+        with self.assertRaises(LLMError):
+            client.complete_with_retry("s", "u", retries=1,
+                                       sleep=lambda *_: None)
+
+    def test_usage_accumulates(self):
+        client = self._Flaky(fail_first=0)
+        client.complete("s", "u")
+        client.complete("s", "u")
+        self.assertEqual(client.usage.calls, 2)
+        self.assertEqual(client.usage.prompt_tokens, 20)
+        self.assertEqual(client.usage.completion_tokens, 10)
+
+    def test_usage_total_aggregates_over_the_resolver(self):
+        client = self._Flaky(fail_first=0)
+        llms = AgentLLMs.uniform(client)
+        client.complete("s", "u")
+        total = llms.usage_total()
+        self.assertEqual((total.calls, total.prompt_tokens,
+                          total.completion_tokens), (1, 10, 5))

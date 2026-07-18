@@ -8,6 +8,6 @@ this package, which subclass :class:`LLMClient`).
 
 from __future__ import annotations
 
-from ..framework.llm import LLMClient, LLMError  # noqa: F401 — re-exports
+from ..framework.llm import LLMClient, LLMError, LLMUsage  # noqa: F401 — re-exports
 
-__all__ = ["LLMClient", "LLMError"]
+__all__ = ["LLMClient", "LLMError", "LLMUsage"]

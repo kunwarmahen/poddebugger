@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
-from .llm import LLMClient
+from .llm import LLMClient, LLMUsage
 
 
 @dataclass(frozen=True)
@@ -67,6 +67,17 @@ class AgentLLMs:
         if key not in self._cache:
             self._cache[key] = self._builder(spec.provider, spec.model, spec.base_url)
         return self._cache[key]
+
+    def usage_total(self) -> LLMUsage:
+        """Aggregate token/call usage across every client this resolver
+        built (or the fixed client). Zeros when clients don't report."""
+        total = LLMUsage()
+        clients = list(self._cache.values())
+        if self._fixed is not None:
+            clients.append(self._fixed)
+        for client in clients:
+            total.add(client.usage)
+        return total
 
     def describe(self) -> str:
         """A short human-readable summary for the CLI footer."""

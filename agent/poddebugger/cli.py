@@ -272,9 +272,17 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
         elif diagnosis.proposed_remediation:
             emit(_render_proposal(diagnosis.proposed_remediation))
         st = engine.state
-        emit(f"(investigated with {llms.describe()} — "
-             f"{st.iteration} iterations, {len(st.confirmed_findings)} findings; "
-             f"trail: {engine.workspace.path})")
+        footer = (f"(investigated with {llms.describe()} — "
+                  f"{st.iteration} iterations, "
+                  f"{len(st.confirmed_findings)} findings; "
+                  f"trail: {engine.workspace.path})")
+        # §3.5 — token accounting, shown only when a client reported it
+        # (cloud SDKs do; local servers may not).
+        u = llms.usage_total()
+        if u.prompt_tokens or u.completion_tokens:
+            footer += (f"\n(tokens: {u.prompt_tokens} prompt + "
+                       f"{u.completion_tokens} completion over {u.calls} calls)")
+        emit(footer)
     return 0
 
 

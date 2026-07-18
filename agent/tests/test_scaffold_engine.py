@@ -15,6 +15,21 @@ from poddebugger.providers.base import ContainerPlatform
 from poddebugger.scaffold.engine import InvestigationEngine
 
 
+
+# The engine's degraded-LLM paths now include a real retry backoff
+# (§3.5); neutralize the nap so failure-simulation tests stay instant.
+from unittest import mock as _mock  # noqa: E402
+
+
+def setUpModule():
+    global _sleep_patch
+    _sleep_patch = _mock.patch("time.sleep", lambda *a, **k: None)
+    _sleep_patch.start()
+
+
+def tearDownModule():
+    _sleep_patch.stop()
+
 class FakeProvider(ContainerPlatform):
     name = "fake"
 

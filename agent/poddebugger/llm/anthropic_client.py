@@ -62,4 +62,7 @@ class AnthropicClient(LLMClient):
         text = "".join(b.text for b in resp.content if b.type == "text")
         if not text.strip():
             raise LLMError("Anthropic returned an empty response")
+        usage = getattr(resp, "usage", None)
+        self.record_usage(getattr(usage, "input_tokens", 0) or 0,
+                          getattr(usage, "output_tokens", 0) or 0)
         return text

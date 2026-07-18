@@ -80,4 +80,7 @@ class OpenAIClient(LLMClient):
         text = resp.choices[0].message.content or ""
         if not text.strip():
             raise LLMError(f"{self.name} returned an empty response")
+        usage = getattr(resp, "usage", None)
+        self.record_usage(getattr(usage, "prompt_tokens", 0) or 0,
+                          getattr(usage, "completion_tokens", 0) or 0)
         return text
