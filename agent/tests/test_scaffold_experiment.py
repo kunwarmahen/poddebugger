@@ -286,5 +286,166 @@ BAD_FIX = {"action": "set-env",
            "rationale": "wrong guess", "confidence": 0.4}
 
 
+# ---------------------------------------------------------------------------
+# the Kubernetes clone (label-stripped Deployment copy)
+# ---------------------------------------------------------------------------
+
+_ORIG_DEPLOY = {
+    "apiVersion": "apps/v1", "kind": "Deployment",
+    "metadata": {"name": "web", "namespace": "prod",
+                 "labels": {"app": "web"},
+                 "uid": "abc", "resourceVersion": "42"},
+    "spec": {
+        "replicas": 3,
+        "selector": {"matchLabels": {"app": "web"}},
+        "template": {
+            "metadata": {"labels": {"app": "web"},
+                         "annotations": {"sidecar": "inject"}},
+            "spec": {"containers": [
+                {"name": "app", "image": "app:1",
+                 "env": [{"name": "BASE", "value": "1"}]}]},
+        },
+    },
+    "status": {"readyReplicas": 0},
+}
+
+
+class _K8sCloneProvider(ContainerPlatform):
+    """kubectl-shaped fake. The clone pod runs iff the candidate patch
+    set MODE=worker; a patch replaces the clone pod (new name/timestamp),
+    mirroring what a Deployment really does."""
+
+    name = "kubernetes"
+
+    def __init__(self, pods_appear=True):
+        self.created: list[dict] = []
+        self.deleted: list[str] = []
+        self.patches: list[list[str]] = []
+        self._pods_appear = pods_appear
+        self._clone: dict | None = None
+        self._pod_gen = 0
+        self._pod_running = False
+
+    def preflight(self): pass
+
+    def resolve(self, target, namespace=None):
+        return WorkloadRef(name=target, namespace=namespace or "prod",
+                           platform="kubernetes")
+
+    def get_workload(self, ref):
+        running = self._pod_running and ref.name.startswith("pd-exp-")
+        return Workload(ref=ref, kind="pod",
+                        status="Running" if running else "CrashLoopBackOff",
+                        running=running, image="app:1",
+                        restart_count=0, exit_code=None if running else 1)
+
+    def get_events(self, ref): return []
+    def get_logs(self, ref, tail=200): return ""
+    def get_spec(self, ref): return {}
+
+    def get_controller(self, ref):
+        if ref.name.startswith("pd-exp-") and self._clone is not None:
+            return {"kind": "Deployment",
+                    "name": self._clone["metadata"]["name"],
+                    "namespace": "prod"}
+        return {"kind": "Deployment", "name": "web", "namespace": "prod"}
+
+    def _run(self, args, check=True):
+        import json as _json
+
+        from tests.util import cp
+        if args[:2] == ["get", "deployment"]:
+            name = args[2]
+            if name == "web":
+                return cp(_json.dumps(_ORIG_DEPLOY))
+            if self._clone is not None and name == self._clone["metadata"]["name"]:
+                return cp(_json.dumps(self._clone))
+            return cp("", rc=1, stderr="not found")
+        if args[:2] == ["create", "-f"]:
+            self._clone = _json.loads(Path(args[2]).read_text())
+            if self._pods_appear:
+                self._pod_gen = 1
+            return cp("deployment created\n")
+        if args[:2] == ["get", "pods"]:
+            if self._clone is None or self._pod_gen == 0:
+                return cp(_json.dumps({"items": []}))
+            name = self._clone["metadata"]["name"]
+            return cp(_json.dumps({"items": [
+                {"metadata": {"name": f"{name}-pod{self._pod_gen}",
+                              "creationTimestamp":
+                                  f"2026-07-17T00:0{self._pod_gen}:00Z"}}]}))
+        if args[:1] == ["patch"]:
+            self.patches.append(args)
+            self._pod_gen += 1          # the Deployment replaces its pod
+            self._pod_running = "MODE" in args[-1] and "worker" in args[-1]
+            return cp("patched\n")
+        if args[:2] == ["delete", "deployment"]:
+            self.deleted.append(args[2])
+            self._clone = None
+            return cp("deleted\n")
+        return cp("")
+
+
+K8S_REF = WorkloadRef(name="web-1", namespace="prod", platform="kubernetes")
+K8S_GOOD = {"action": "set-env", "validated": True,
+            "params": {"container": "app", "env": {"MODE": "worker"}}}
+K8S_BAD = {"action": "set-env", "validated": True,
+           "params": {"container": "app", "env": {"BAD": "1"}}}
+_NONAP = staticmethod(lambda *_: None)
+
+
+class K8sCloneManifestTest(unittest.TestCase):
+    def test_selector_and_labels_are_replaced(self):
+        m = experiment._k8s_clone_manifest(_ORIG_DEPLOY, "pd-exp-web-1-1",
+                                           "prod")
+        self.assertEqual(m["spec"]["replicas"], 1)
+        self.assertEqual(m["spec"]["selector"]["matchLabels"],
+                         {experiment.CLONE_LABEL: "pd-exp-web-1-1"})
+        tmeta = m["spec"]["template"]["metadata"]
+        # the original app=web label is GONE — no Service selects the clone
+        self.assertEqual(tmeta["labels"],
+                         {experiment.CLONE_LABEL: "pd-exp-web-1-1"})
+        self.assertNotIn("annotations", tmeta)
+        # the workload spec itself is carried over untouched
+        self.assertEqual(m["spec"]["template"]["spec"],
+                         _ORIG_DEPLOY["spec"]["template"]["spec"])
+        # no identity fields leak from the original
+        self.assertNotIn("uid", m["metadata"])
+
+
+class K8sRunExperimentTest(unittest.TestCase):
+    def test_good_candidate_recovers_the_clone_pod(self):
+        provider = _K8sCloneProvider()
+        result = experiment.run_experiment(
+            provider, K8S_REF, K8S_GOOD, 1, gate=AutoApproveGate(),
+            verify_wait=1, sleep=lambda *_: None)
+        self.assertTrue(result.ran, result.error)
+        self.assertEqual(result.outcome, "recovered")
+        # the patch went to the CLONE deployment, not web
+        (patch,) = provider.patches
+        self.assertIn("pd-exp-web-1-1", " ".join(patch))
+        self.assertNotIn(" web ", " ".join(patch))
+        # torn down
+        self.assertEqual(provider.deleted, ["pd-exp-web-1-1"])
+
+    def test_bad_candidate_is_still_failing_and_torn_down(self):
+        provider = _K8sCloneProvider()
+        result = experiment.run_experiment(
+            provider, K8S_REF, K8S_BAD, 1, gate=AutoApproveGate(),
+            verify_wait=1, sleep=lambda *_: None)
+        self.assertTrue(result.ran)
+        self.assertEqual(result.outcome, "still-failing")
+        self.assertEqual(provider.deleted, ["pd-exp-web-1-1"])
+
+    def test_no_pod_appearing_cleans_up_the_deployment(self):
+        provider = _K8sCloneProvider(pods_appear=False)
+        result = experiment.run_experiment(
+            provider, K8S_REF, K8S_GOOD, 1, gate=AutoApproveGate(),
+            verify_wait=1, sleep=lambda *_: None)
+        self.assertFalse(result.ran)
+        self.assertIn("no pod appeared", result.error)
+        self.assertEqual(provider.deleted, ["pd-exp-web-1-1"])
+
+
 if __name__ == "__main__":
     unittest.main()
