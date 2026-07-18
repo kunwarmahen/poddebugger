@@ -141,6 +141,7 @@ class InvestigationEngine:
         experiments_enabled: bool = False,
         max_experiments: int = experiment.DEFAULT_MAX_EXPERIMENTS,
         ask_context=None,
+        secret_values: Iterable[str] | None = None,
     ):
         self.provider = provider
         # Accept either a single client (all roles) or a per-role resolver.
@@ -195,6 +196,13 @@ class InvestigationEngine:
         self.experiments_enabled = experiments_enabled
         self.max_experiments = max_experiments
         self._experiments_run = 0
+        # §1.3 — secret VALUES (from --context-secret) that must never
+        # reach the persisted trail or terminal output. They still flow
+        # to the LLM — that is their purpose; use a local model for real
+        # secrets. Longest-first so overlapping values redact fully.
+        self._secret_values = sorted(
+            {str(v) for v in (secret_values or ()) if str(v).strip()},
+            key=len, reverse=True)
         # Stage 16E — optional callable(list-of-{key,reason}) -> dict|None.
         # When set (CLI --ask on a TTY), a needs_context stop becomes a
         # question to the human instead of the end of the run; answers
@@ -324,9 +332,17 @@ class InvestigationEngine:
 
     # --- helpers ------------------------------------------------------------
 
+    def redact_secrets(self, text: str) -> str:
+        """Replace every --context-secret value with ``***``. Applied at
+        the output boundaries only (workspace serialization, verbose log,
+        CLI rendering) — prompts keep the real values."""
+        for value in self._secret_values:
+            text = text.replace(value, "***")
+        return text
+
     def _log(self, message: str) -> None:
         if self.verbose:
-            print(f"[scaffold] {message}", file=sys.stderr)
+            print(f"[scaffold] {self.redact_secrets(message)}", file=sys.stderr)
 
     def _budget_ok(self) -> bool:
         return self._calls < self.max_llm_calls
@@ -1591,6 +1607,8 @@ class InvestigationEngine:
         state = InvestigationState(target=str(ref), platform=ref.platform)
         self.state = state
         self.workspace = Workspace.create(str(ref), base=self.workspace_base)
+        if self._secret_values:
+            self.workspace.redactor = self.redact_secrets
         self._log(f"workspace: {self.workspace.path}")
         # Surface the action menu so users adding a custom ActionAgent can see
         # at a glance that it's wired in — even when the Coordinator never

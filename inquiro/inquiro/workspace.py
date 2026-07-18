@@ -41,6 +41,10 @@ class Workspace:
     def __init__(self, path: Path, git_enabled: bool):
         self.path = path
         self.git_enabled = git_enabled
+        # Optional str -> str transform applied to every serialized state
+        # document before it touches disk (and therefore git history).
+        # Apps use it to keep secrets out of the persisted trail.
+        self.redactor = None
 
     @classmethod
     def create(cls, target: str, base: Path | None = None) -> "Workspace":
@@ -68,10 +72,18 @@ class Workspace:
 
     def commit(self, state: InvestigationState, message: str) -> None:
         """Persist the state and, if git is available, commit this iteration."""
-        (self.path / "state.json").write_text(
-            json.dumps(state.to_dict(), indent=2, sort_keys=True)
-        )
-        (self.path / "state.md").write_text(state.render())
+        as_json = json.dumps(state.to_dict(), indent=2, sort_keys=True)
+        as_md = state.render()
+        if self.redactor is not None:
+            try:
+                as_json = self.redactor(as_json)
+                as_md = self.redactor(as_md)
+            except Exception:
+                # Fail closed: never write unredacted text because the
+                # redactor broke.
+                return
+        (self.path / "state.json").write_text(as_json)
+        (self.path / "state.md").write_text(as_md)
         if not self.git_enabled:
             return
         try:

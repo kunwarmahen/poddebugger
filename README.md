@@ -166,8 +166,11 @@ poddebugger analyze web-7c --platform kubernetes -n prod \
 ```
 
 Some fixes need a value the agent can't infer — a database password, the
-correct image name, a missing config value. Supply it with `--context`;
-if you don't, the agent tells you exactly what it needs:
+correct image name, a missing config value. Supply it with `--context`
+(or `--context-secret`, which redacts the value from the run workspace,
+verbose log, and all output — it still flows to the LLM, so use a local
+model for real secrets); if you don't, the agent tells you exactly what
+it needs:
 
 ```bash
 # The agent reads the logs, sees a missing env var, and uses your value.
@@ -566,6 +569,8 @@ to get started.
 | `PODDEBUGGER_APPROVALS_MODE` | `session` \| `persistent` \| `off` | `session` |
 | `PODDEBUGGER_APPROVALS_FILE` | path to the persistent approval rules | `$XDG_CONFIG_HOME/poddebugger/approvals.json` |
 | `PODDEBUGGER_ALLOW_SHELL` | `1` enables the freeform `shell` catalog action | unset |
+| `PODDEBUGGER_ALLOW_SCRIPT` | `1` enables the freeform `script` catalog action (coded fixes) | unset |
+| `PODDEBUGGER_EXPERIMENTS` | `1` enables disposable-clone experiments (same as `--experiments`) | unset |
 | `PODDEBUGGER_LEARN` | `1` enables cross-run experience memory (same as `--learn`) | unset |
 | `PODDEBUGGER_SPECIALISTS` | `1` lets the Coordinator spawn specialist agents (same as `--specialists`) | unset |
 | `PODDEBUGGER_PROMPT_PACK` | prompt-pack directory (same as `--prompt-pack`) | unset (built-ins) |

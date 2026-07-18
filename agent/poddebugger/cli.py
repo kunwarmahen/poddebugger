@@ -177,6 +177,11 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
         # Phase 16A — `poddebugger solve` / `analyze --solve`: fixing is part
         # of the loop, so remediation is always on and budgets are raised.
         solving = bool(getattr(args, "solve", False))
+        # §1.3 — --context-secret values join the context (the LLM needs
+        # them) but are redacted from the workspace trail and all output.
+        secrets = _parse_context(getattr(args, "context_secret", None))
+        context = _parse_context(args.context)
+        context.update(secrets)
         engine = InvestigationEngine(
             provider, llms,
             log_lines=cfg.log_lines,
@@ -189,7 +194,8 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
             research_enabled=bool(args.research),
             search_backend=search_backend,
             gate=analyze_gate,
-            context=_parse_context(args.context),
+            context=context,
+            secret_values=list(secrets.values()),
             max_remediation_attempts=args.max_attempts,
             learning_enabled=bool(args.learn or cfg.learn),
             specialists_enabled=bool(args.specialists or cfg.specialists),
@@ -240,6 +246,9 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
         if remediation_outcome:
             diagnosis.proposed_remediation = remediation_outcome.get("final_proposal")
 
+    # §1.3 — one output boundary: everything printed goes through the
+    # engine's redactor (a no-op when no --context-secret was given).
+    emit = lambda text: print(engine.redact_secrets(str(text)))  # noqa: E731
     if args.json:
         out = _diagnosis_to_dict(diagnosis)
         if remediation_outcome is not None:
@@ -247,25 +256,25 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
         if solve_outcome is not None:
             out["solve"] = {k: v for k, v in solve_outcome.items()
                             if k != "diagnosis"}
-        print(json.dumps(out, indent=2))
+        emit(json.dumps(out, indent=2))
     else:
-        print(_render_diagnosis(diagnosis))
+        emit(_render_diagnosis(diagnosis))
         if solve_outcome is not None:
-            print(_render_remediation_outcome(
+            emit(_render_remediation_outcome(
                 solve_outcome, recmd="solve …"))
             s = solve_outcome
-            print(f"(solve: {s['outcome']} — {len(s['attempts'])} attempts, "
-                  f"{s['rollbacks']} rollbacks, "
-                  f"{s.get('experiments', 0)} experiments, "
-                  f"{s['wall_seconds']}s wall, {s['llm_calls']} LLM calls)")
+            emit(f"(solve: {s['outcome']} — {len(s['attempts'])} attempts, "
+                 f"{s['rollbacks']} rollbacks, "
+                 f"{s.get('experiments', 0)} experiments, "
+                 f"{s['wall_seconds']}s wall, {s['llm_calls']} LLM calls)")
         elif remediation_outcome is not None:
-            print(_render_remediation_outcome(remediation_outcome))
+            emit(_render_remediation_outcome(remediation_outcome))
         elif diagnosis.proposed_remediation:
-            print(_render_proposal(diagnosis.proposed_remediation))
+            emit(_render_proposal(diagnosis.proposed_remediation))
         st = engine.state
-        print(f"(investigated with {llms.describe()} — "
-              f"{st.iteration} iterations, {len(st.confirmed_findings)} findings; "
-              f"trail: {engine.workspace.path})")
+        emit(f"(investigated with {llms.describe()} — "
+             f"{st.iteration} iterations, {len(st.confirmed_findings)} findings; "
+             f"trail: {engine.workspace.path})")
     return 0
 
 
@@ -633,6 +642,14 @@ def build_parser() -> argparse.ArgumentParser:
              "if a fix needs a value you didn't supply it asks for it.",
     )
     a.add_argument(
+        "--context-secret", action="append", metavar="KEY=VALUE",
+        dest="context_secret",
+        help="like --context, but the VALUE is redacted (***) from the run "
+             "workspace, verbose log, and all CLI output. It still flows "
+             "to the configured LLM — that is its purpose; use a local "
+             "model (ollama/llamacpp) for real secrets.",
+    )
+    a.add_argument(
         "--max-attempts", type=int, default=3, metavar="N",
         help="with --fix --confirm: how many different fixes to try before "
              "giving up if the workload keeps failing (default: 3).",
@@ -760,6 +777,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--context", action="append", metavar="KEY=VALUE",
         help="supply a value the agent can't infer (db password, image "
              "name, …). Repeatable.",
+    )
+    s.add_argument(
+        "--context-secret", action="append", metavar="KEY=VALUE",
+        dest="context_secret",
+        help="like --context, but the VALUE is redacted (***) from the run "
+             "workspace, verbose log, and all CLI output. It still flows "
+             "to the LLM; use a local model for real secrets.",
     )
     s.add_argument(
         "--max-attempts", type=int, default=3, metavar="N",
