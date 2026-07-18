@@ -60,3 +60,25 @@ func TestRemediationArgsCarryYes(t *testing.T) {
 		t.Fatalf("params not stably ordered: %v", args)
 	}
 }
+
+// spec.context (13C's operator gap, closed 2026-07-17): values must reach
+// the CLI as sorted --context k=v pairs, present only when supplied.
+func TestAnalysisArgsCarryContext(t *testing.T) {
+	ev := CrashEvent{Platform: "kubernetes", Target: "web-1",
+		Namespace: "prod",
+		Context:   map[string]string{"b_key": "2", "a_key": "1"}}
+	args := analysisArgs(AnalyzerConfig{}, ev, true)
+	joined := strings.Join(args, " ")
+	want := "--fix --context a_key=1 --context b_key=2"
+	if !strings.Contains(joined, want) {
+		t.Fatalf("args missing sorted context: %s", joined)
+	}
+	if !strings.Contains(joined, "-n prod") {
+		t.Fatalf("namespace lost: %s", joined)
+	}
+	plain := analysisArgs(AnalyzerConfig{}, CrashEvent{Platform: "podman",
+		Target: "c1"}, false)
+	if strings.Contains(strings.Join(plain, " "), "--context") {
+		t.Fatalf("empty context leaked a flag: %v", plain)
+	}
+}

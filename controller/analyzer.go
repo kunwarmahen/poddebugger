@@ -25,22 +25,7 @@ type AnalyzerConfig struct {
 // When withFix is true, `--fix` is also passed — the Remediator agent runs
 // after the verdict and the diagnosis carries .ProposedRemediation (Phase 7B).
 func RunAnalysis(ctx context.Context, cfg AnalyzerConfig, ev CrashEvent, withFix bool) (raw string, diag *Diagnosis, err error) {
-	args := []string{"analyze", ev.Target, "--platform", ev.Platform, "--json"}
-	if ev.Namespace != "" {
-		args = append(args, "-n", ev.Namespace)
-	}
-	if ev.Container != "" {
-		args = append(args, "--container", ev.Container)
-	}
-	if ev.Deep {
-		args = append(args, "--deep")
-	}
-	if withFix {
-		args = append(args, "--fix")
-	}
-	if cfg.NoLLM {
-		args = append(args, "--no-llm")
-	}
+	args := analysisArgs(cfg, ev, withFix)
 
 	cctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 	defer cancel()
@@ -66,6 +51,37 @@ func RunAnalysis(ctx context.Context, cfg AnalyzerConfig, ev CrashEvent, withFix
 		return raw, nil, fmt.Errorf("could not parse diagnosis JSON: %w", err)
 	}
 	return raw, &d, nil
+}
+
+// analysisArgs builds the CLI invocation for one analysis. spec.context
+// values (13C) are appended as repeated `--context k=v`, sorted for
+// stable invocations and tests.
+func analysisArgs(cfg AnalyzerConfig, ev CrashEvent, withFix bool) []string {
+	args := []string{"analyze", ev.Target, "--platform", ev.Platform, "--json"}
+	if ev.Namespace != "" {
+		args = append(args, "-n", ev.Namespace)
+	}
+	if ev.Container != "" {
+		args = append(args, "--container", ev.Container)
+	}
+	if ev.Deep {
+		args = append(args, "--deep")
+	}
+	if withFix {
+		args = append(args, "--fix")
+	}
+	keys := make([]string, 0, len(ev.Context))
+	for k := range ev.Context {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		args = append(args, "--context", fmt.Sprintf("%s=%s", k, ev.Context[k]))
+	}
+	if cfg.NoLLM {
+		args = append(args, "--no-llm")
+	}
+	return args
 }
 
 // remediationArgs builds the CLI invocation for one remediation.

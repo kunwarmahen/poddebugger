@@ -32,6 +32,7 @@ type pdrSpec struct {
 	MaxAutoRisk       string            `json:"maxAutoRisk"`
 	AllowedActions    []string          `json:"allowedActions"`
 	Approved          bool              `json:"approved"`
+	Context           map[string]string `json:"context"`
 }
 
 type pdrStatus struct {
@@ -227,6 +228,7 @@ func analyzeAndMaybeRemediate(ctx context.Context, cfg OperatorConfig, cr PodDia
 		Namespace: cr.targetNamespace(),
 		Container: cr.Spec.Container,
 		Deep:      cr.Spec.Deep,
+		Context:   cr.Spec.Context,
 	}
 	st := pdrStatus{ObservedTime: now()}
 

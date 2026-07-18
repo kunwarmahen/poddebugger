@@ -417,7 +417,7 @@ what remains:
 | 2 | ~~2.1 split remediation.py~~ ✅ 2026-07-17 | before the 16B `script` action lands in it | M |
 | 3 | ~~16B coded fixes (`script` action)~~ ✅ 2026-07-17 | "writes own code to fix" | M |
 | 4 | ~~16C experiments on clones~~ ✅ 2026-07-17 (Podman; K8s clone open) | "tries different things" safely | M |
-| 5 | 1.2 operator `spec.context` | small; also blocks operator-solve | S |
+| 5 | ~~1.2 operator `spec.context`~~ ✅ 2026-07-17 | small; also blocks operator-solve | S |
 | 6 | ~~16D script toolbox + 16E `--ask`~~ ✅ 2026-07-17 | compounding + convenience | S |
 | 7 | 2.4 ruff + mypy CI, 1.3 `--context-secret`, 3.5 LLM retry | hygiene batch | S |
 | 8 | 1.4 Phase 14 build-image | natural follow-on after 16C | L |

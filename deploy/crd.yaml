@@ -76,11 +76,16 @@ spec:
                     spec.approved=true; AutoRemediate acts immediately.
                 remediationAction:
                   type: string
-                  enum: [restart, scale, set-resources, adjust-probe, rollback]
+                  enum: [restart, scale, set-resources, adjust-probe, rollback,
+                         set-env, set-image, recreate]
                   description: >-
                     Optional manual override of the catalog action to apply.
                     When empty (default), the operator uses the Remediator
                     agent's validated proposal from .status.proposedRemediation.
+                    The freeform opt-in actions (shell, script) are
+                    deliberately NOT declarable here — the operator runs
+                    non-interactively with --yes, so freeform execution must
+                    stay a CLI decision with a human at the gate.
                 remediationParams:
                   type: object
                   additionalProperties:
@@ -101,7 +106,8 @@ spec:
                   type: array
                   items:
                     type: string
-                    enum: [restart, scale, set-resources, adjust-probe, rollback]
+                    enum: [restart, scale, set-resources, adjust-probe, rollback,
+                           set-env, set-image, recreate]
                   description: >-
                     Optional whitelist of catalog actions the operator may
                     apply for this request. When empty, all catalog actions
@@ -111,6 +117,18 @@ spec:
                   default: false
                   description: >-
                     Set true to authorize remediation under ApproveRequired.
+                context:
+                  type: object
+                  additionalProperties:
+                    type: string
+                  description: >-
+                    Values the agent cannot infer (db password, correct image
+                    name, config value) — Stage 13C's declarative channel,
+                    threaded to `analyze --fix` as repeated --context flags.
+                    NOTE these values flow to the configured LLM and are
+                    stored in the CR by Kubernetes; for real secrets prefer
+                    referencing a value the workload already receives (e.g.
+                    fix the Secret and use `restart`) over pasting it here.
             status:
               type: object
               properties:

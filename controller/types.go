@@ -14,6 +14,10 @@ type CrashEvent struct {
 	Detail    string // e.g. "exit code 137", container name
 	Container string // specific container to focus on (operator mode)
 	Deep      bool   // request deep inspection (operator mode)
+	// Context carries user-supplied values the agent can't infer (db
+	// password, image name, …) — spec.context on the CR (closes the 13C
+	// operator gap). Passed to the CLI as repeated `--context k=v`.
+	Context map[string]string
 }
 
 // Key uniquely identifies a target for cooldown bookkeeping.
