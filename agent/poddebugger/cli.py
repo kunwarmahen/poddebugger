@@ -682,6 +682,15 @@ def build_parser() -> argparse.ArgumentParser:
              "PODDEBUGGER_ALLOW_SCRIPT=1.",
     )
     a.add_argument(
+        "--allow-build",
+        action="store_true",
+        help="register the `build` catalog action (build a local image "
+             "from a supplied Dockerfile; Podman only; RUN steps execute "
+             "during the build, so risk high). In solve mode, lets the "
+             "Coder author a Dockerfile that is built and then deployed "
+             "via set-image. Equivalent to PODDEBUGGER_ALLOW_BUILD=1.",
+    )
+    a.add_argument(
         "--coder",
         action="store_true",
         help="enable the Coder agent — it may write a short bash/python "
@@ -838,6 +847,14 @@ def build_parser() -> argparse.ArgumentParser:
              "hash-scoped gate. Equivalent to PODDEBUGGER_ALLOW_SCRIPT=1.",
     )
     s.add_argument(
+        "--allow-build",
+        action="store_true",
+        help="register the `build` catalog action (Dockerfile -> local "
+             "image; Podman only; needs --max-risk high). With --coder, "
+             "lets the agent rebuild the image and deploy it via "
+             "set-image. Equivalent to PODDEBUGGER_ALLOW_BUILD=1.",
+    )
+    s.add_argument(
         "--coder",
         action="store_true",
         help="enable the Coder agent (sandboxed probe scripts; every "
@@ -954,6 +971,13 @@ def build_parser() -> argparse.ArgumentParser:
              "this run, so `--action script --param language=bash "
              "--param script=...` works. Off by default. Equivalent to "
              "setting PODDEBUGGER_ALLOW_SCRIPT=1.",
+    )
+    r.add_argument(
+        "--allow-build",
+        action="store_true",
+        help="register the `build` catalog action for this run, so "
+             "`--action build --param dockerfile=...` works. Off by "
+             "default. Equivalent to setting PODDEBUGGER_ALLOW_BUILD=1.",
     )
     _add_approval_flags(r)
     r.set_defaults(func=_cmd_remediate)
@@ -1375,6 +1399,8 @@ def main(argv: list[str] | None = None) -> int:
         remediation.enable_shell_action()
     if "--allow-script" in effective_argv:
         remediation.enable_script_action()
+    if "--allow-build" in effective_argv:
+        remediation.enable_build_action()
     parser = build_parser()
     args = parser.parse_args(argv)
     return args.func(args)

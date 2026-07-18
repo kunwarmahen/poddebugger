@@ -381,6 +381,29 @@ poddebugger remediate web --allow-script --action script \
     --confirm
 ```
 
+### Rebuild the image (opt-in)
+
+When the image itself is wrong — a missing file, a broken entrypoint —
+no runtime tweak helps. `--allow-build` registers the `build` action: a
+supplied **Dockerfile** (starting `FROM` an existing image; the build
+context is empty by design) becomes a local image, which `set-image`
+then deploys with its usual captured reversal. Risk `high` — RUN steps
+execute during the build — so the gate shows the full Dockerfile, and
+the `build:<hash12>` descriptor lets a persistent rule pre-approve
+exactly one. Podman only for now (a cluster needs a pull-registry).
+
+```bash
+# In solve mode with --coder, the agent authors the Dockerfile itself:
+poddebugger solve my-broken-container --coder --allow-build --max-risk high
+
+# Or drive it by hand:
+poddebugger remediate web --allow-build --action build \
+    --param 'dockerfile=FROM my-app:1.2
+RUN chmod +x /app/entrypoint.sh' --confirm
+poddebugger remediate web --action set-image \
+    --param container=web --param image=pd-built-<hash8> --confirm
+```
+
 ### Look up known issues (opt-in)
 
 ```bash
@@ -572,6 +595,7 @@ to get started.
 | `PODDEBUGGER_APPROVALS_FILE` | path to the persistent approval rules | `$XDG_CONFIG_HOME/poddebugger/approvals.json` |
 | `PODDEBUGGER_ALLOW_SHELL` | `1` enables the freeform `shell` catalog action | unset |
 | `PODDEBUGGER_ALLOW_SCRIPT` | `1` enables the freeform `script` catalog action (coded fixes) | unset |
+| `PODDEBUGGER_ALLOW_BUILD` | `1` enables the `build` catalog action (Dockerfile → local image) | unset |
 | `PODDEBUGGER_EXPERIMENTS` | `1` enables disposable-clone experiments (same as `--experiments`) | unset |
 | `PODDEBUGGER_LEARN` | `1` enables cross-run experience memory (same as `--learn`) | unset |
 | `PODDEBUGGER_SPECIALISTS` | `1` lets the Coordinator spawn specialist agents (same as `--specialists`) | unset |

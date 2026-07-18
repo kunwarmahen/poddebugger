@@ -56,7 +56,14 @@ secrets. **How:** keep a `secret_keys: set[str]` on the engine; a single
 single-safety-boundary pattern as `redact_query()` in
 [scaffold/search.py](agent/poddebugger/scaffold/search.py).
 
-### 1.4 Phase 14 — build-and-try-image pipeline
+### 1.4 Phase 14 — build-and-try-image pipeline — ✅ done (2026-07-18)
+
+> Status: built as sketched (HLD §21, TODO Phase 14): opt-in `build`
+> catalog action (Dockerfile → deterministic `pd-built-<hash8>` local
+> image, hash-scoped gate, empty build context, Podman-only), Coder
+> `purpose:"build"` wired in solve mode with a synthesized `set-image`
+> follow-on through the normal fix pipeline. 14 tests; live-verified.
+> Open: K8s registry delivery, clone-first trials, image GC.
 User-requested capability: agent writes a Dockerfile, builds, pushes, then
 `set-image`. Distinct pipeline; design it in HLD before building. Depends
 on 13D (the Coder agent produces the Dockerfile as `purpose: build`).
@@ -434,7 +441,7 @@ what remains:
 | 5 | ~~1.2 operator `spec.context`~~ ✅ 2026-07-17 | small; also blocks operator-solve | S |
 | 6 | ~~16D script toolbox + 16E `--ask`~~ ✅ 2026-07-17 | compounding + convenience | S |
 | 7 | ~~2.4 ruff + mypy CI, 1.3 `--context-secret`, 3.5 LLM retry~~ ✅ 2026-07-17 (agent mypy still advisory) | hygiene batch | S |
-| 8 | 1.4 Phase 14 build-image | natural follow-on after 16C | L |
+| 8 | ~~1.4 Phase 14 build-image~~ ✅ 2026-07-18 | natural follow-on after 16C | L |
 
 Items 4.2–4.7, 3.2–3.4, §5, §6 are unordered backlog — promote when a
 concrete need shows up.

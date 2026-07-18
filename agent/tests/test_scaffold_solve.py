@@ -504,6 +504,66 @@ class CoderFixTest(unittest.TestCase):
         self.assertEqual(eng.provider.exec_calls, [])
 
 
+CODER_BUILD = {"language": "bash",
+               "script": "FROM app:1\nRUN echo GOOD=1 >> /etc/profile",
+               "purpose": "build", "rationale": "bake the flag in"}
+
+
+class CoderBuildTest(unittest.TestCase):
+    """Phase 14 — Coder purpose:"build": Dockerfile → build action →
+    set-image through the normal fix pipeline."""
+
+    def setUp(self):
+        from poddebugger import remediation
+        remediation.CATALOG.pop("build", None)
+        remediation.enable_build_action()
+
+    def tearDown(self):
+        from poddebugger import remediation
+        remediation.CATALOG.pop("build", None)
+
+    def test_build_then_set_image_resolves(self):
+        from unittest import mock
+        import subprocess as sp
+        llm = _SolveLLM([ANALYZE, CODE], [], coder=[CODER_BUILD])
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch("poddebugger.remediation.actions.build."
+                        "subprocess.run",
+                        return_value=sp.CompletedProcess([], 0, "ok", "")):
+            eng = _engine(llm, base=Path(tmp), coder_enabled=True)
+            out = eng.solve(REF, max_risk="high", verify_wait=1)
+        # set-image on podman recreates the container; the fake provider
+        # recovers iff GOOD=1 is in the run args — the recreate carries
+        # the ORIGINAL env (no GOOD), so podman recreate env lacks it;
+        # recovery instead hinges on the image swap being executed.
+        self.assertEqual(out["attempts"][0]["proposal"]["action"],
+                         "set-image")
+        self.assertTrue(out["attempts"][0]["proposal"]["params"]["image"]
+                        .startswith("pd-built-"))
+        # the built image was recorded as evidence
+        self.assertTrue(any(e.source.startswith("coder:build:")
+                            for e in eng.state.evidence))
+
+    def test_build_without_allow_build_is_skipped(self):
+        from poddebugger import remediation
+        remediation.CATALOG.pop("build", None)  # disabled for this test
+        llm = _SolveLLM([ANALYZE, CODE, DONE], [], coder=[CODER_BUILD])
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = _engine(llm, base=Path(tmp), coder_enabled=True)
+            out = eng.solve(REF, max_risk="high", verify_wait=1)
+        self.assertEqual(out["attempts"], [])
+        self.assertTrue(any("--allow-build" in n for n in eng.state.notes))
+
+    def test_build_needs_max_risk_high(self):
+        llm = _SolveLLM([ANALYZE, CODE, DONE], [], coder=[CODER_BUILD])
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = _engine(llm, base=Path(tmp), coder_enabled=True)
+            out = eng.solve(REF, max_risk="medium", verify_wait=1)
+        self.assertNotEqual(out["outcome"], "blocked")
+        self.assertTrue(any("max-risk is medium" in n
+                            for n in eng.state.notes))
+
+
 class SolveModeGatingTest(unittest.TestCase):
     def test_solve_requires_remediation_enabled(self):
         llm = _SolveLLM([], [])

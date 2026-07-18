@@ -59,6 +59,12 @@ from .actions.script import (  # noqa: F401
     script_action_enabled,
     script_hash,
 )
+from .actions.build import (  # noqa: F401
+    build_action_enabled,
+    build_tag,
+    dockerfile_hash,
+    enable_build_action,
+)
 from .actions.spec_changes import (  # noqa: F401
     _as_str_list,
     _env_list_to_map,

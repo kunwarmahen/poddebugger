@@ -636,6 +636,22 @@ class InvestigationEngine:
             self._do_coded_fix(language, script, proposal)
             return
 
+        # Phase 14 — purpose:"build": the script field carries a
+        # Dockerfile. Routed through the build action + a follow-on
+        # set-image; never run as a bash script (13D's dead path retired).
+        if purpose == "build":
+            if (self._solving and self._fix_available()
+                    and remediation.build_action_enabled()):
+                self._do_coded_build(script, proposal)
+            else:
+                self.state.notes.append(
+                    f"coder proposed a Dockerfile ({digest[:8]}) but image "
+                    "builds need solve mode with --allow-build")
+                self.state.record_dispatch("Coder", digest[:8],
+                                           "build skipped: --allow-build off")
+                self._log("coder: build skipped — needs solve + --allow-build")
+            return
+
         result = sandbox.run_code(
             self.provider, self._ref, language, script,
             purpose=purpose, gate=self.gate, image=self.coder_image)
@@ -790,6 +806,95 @@ class InvestigationEngine:
         if applied.get("executed"):
             self._tool_candidates.append({
                 "language": language, "script": script, "purpose": "fix"})
+
+    def _do_coded_build(self, dockerfile: str, coder_proposal: dict) -> None:
+        """Build the Coder's Dockerfile, then deploy the image through a
+        synthesized ``set-image`` fix (Phase 14 — HLD §21.2). Two gate
+        stops on purpose: consent to *build* is not consent to *deploy*.
+        """
+        solve = self._solve
+        ranking = {"low": 0, "medium": 1, "high": 2}
+        if ranking.get(solve["max_risk"], 0) < ranking["high"]:
+            self.state.notes.append(
+                "coder Dockerfile skipped: `build` is high risk, "
+                f"max-risk is {solve['max_risk']}")
+            self.state.record_dispatch("Coder", "build",
+                                       "skipped: needs --max-risk high")
+            self._log("coder: build needs --max-risk high — skipped")
+            return
+        try:
+            params = remediation.parse_params(
+                "build", {"dockerfile": dockerfile})
+            plan = remediation.make_plan(self.provider, self._ref,
+                                         "build", params)
+        except (remediation.RemediationError, ProviderError) as exc:
+            self.state.notes.append(f"coder build rejected by catalog: {exc}")
+            self.state.record_dispatch("Coder", "build",
+                                       f"rejected: {str(exc)[:60]}")
+            self._log(f"coder: build rejected — {exc}")
+            return
+
+        digest = remediation.dockerfile_hash(dockerfile)
+        # Direct execute — a build mutates no workload, so it is not an
+        # attempt; the gate still sees the full Dockerfile.
+        result = remediation.execute(self.provider, self._ref, plan,
+                                     gate=self.gate)
+        if not result.executed:
+            if "approval gate" in str(result.result):
+                self.state.notes.append(
+                    f"build {digest[:8]} refused by the approval gate")
+                self.state.record_dispatch("Coder", "build",
+                                           "denied by gate")
+                self._log("coder: build denied by the gate")
+                return
+            self.state.add_evidence(
+                f"image build {digest[:8]} failed",
+                detail=str(result.result)[:2000],
+                source=f"coder:build:{digest[:8]}")
+            self.state.record_dispatch("Coder", "build",
+                                       f"failed: {str(result.result)[:60]}")
+            self._log("coder: build failed — recorded as evidence")
+            return
+
+        tag = remediation.build_tag(params)
+        self.state.add_evidence(
+            f"built candidate image {tag} from the Coder's Dockerfile",
+            detail=str(result.result)[:2000],
+            source=f"coder:build:{digest[:8]}")
+        self.state.record_dispatch("Coder", "build", f"built {tag}")
+        self._commit(f"coder: built image {tag}")
+        self._log(f"coder: built {tag} — deploying via set-image")
+
+        # Deploy through the normal fix pipeline: its own gate, attempt
+        # accounting, verification, and set-image's captured reversal.
+        container = self._ref.container or self._ref.name
+        try:
+            si_params = remediation.parse_params(
+                "set-image", {"container": container, "image": tag})
+            si_plan = remediation.make_plan(self.provider, self._ref,
+                                            "set-image", si_params)
+        except (remediation.RemediationError, ProviderError) as exc:
+            self.state.notes.append(
+                f"built {tag} but set-image validation failed: {exc}")
+            self.state.record_dispatch("Coder", "set-image",
+                                       f"rejected: {str(exc)[:60]}")
+            return
+        from dataclasses import asdict
+
+        proposal = {
+            "action": "set-image",
+            "params": dict(si_params),
+            "risk": si_plan.risk,
+            "rationale": coder_proposal.get(
+                "rationale", "deploy the freshly built image"),
+            "expected_effect": f"workload runs the rebuilt image {tag}",
+            "confidence": 0.0,
+            "plan": asdict(si_plan),
+            "reversal": si_plan.reversal or None,
+            "validated": True,
+        }
+        solve["final_proposal"] = proposal
+        self._apply_solve_proposal(proposal)
 
     def _do_specialist(self, ctx, specialty: str, instruction: str) -> None:
         """Spawn (or re-consult) a domain specialist (Phase 15B — HLD §19.3).

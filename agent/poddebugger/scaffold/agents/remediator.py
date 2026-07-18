@@ -68,6 +68,12 @@ _PARAM_HINTS: dict[str, str] = {
         "target container; output captured, recovery verified afterwards. "
         "HIGH RISK: no automatic reversal."
     ),
+    "build": (
+        "dockerfile (string, must contain FROM; start FROM the current "
+        "or a public image — the build context is empty), tag (optional). "
+        "Builds a LOCAL image; deploy it afterwards with set-image. "
+        "HIGH RISK: RUN steps execute during the build."
+    ),
 }
 
 
@@ -86,7 +92,7 @@ def catalog_menu(platform: str) -> str:
             f"    purpose: {spec.description}\n"
             f"    params:  {params}"
         )
-    freeform = [f"`{n}`" for n in ("shell", "script") if n in actions]
+    freeform = [f"`{n}`" for n in ("shell", "script", "build") if n in actions]
     if freeform:
         names = " / ".join(freeform)
         lines.append(
