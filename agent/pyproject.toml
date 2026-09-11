@@ -8,7 +8,9 @@ version = "0.1.0"
 description = "AI agent that troubleshoots failing pods/containers (Podman + Kubernetes/OpenShift)"
 requires-python = ">=3.10"
 dependencies = [
-    "inquiro>=0.1.0",
+    # The investigation framework, extracted to its own repository.
+    # Swap to a plain version spec once it is published to PyPI.
+    "inquiro @ git+https://github.com/kunwarmahen/inquiro.git",
 ]
 
 [project.optional-dependencies]

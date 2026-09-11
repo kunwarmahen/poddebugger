@@ -9,10 +9,10 @@ evidence, and produces a structured root-cause analysis. It can stop
 there, propose a typed remediation from a fixed action catalog, or apply
 the fix under explicit human approval.
 
-Built on [`inquiro`](inquiro/) — a small, domain-agnostic multi-agent
-investigation framework that ships alongside PodDebugger and can be reused
-for other diagnostic problems (a [log-file investigator
-example](examples/log_investigator/) is included).
+Built on [`inquiro`](https://github.com/kunwarmahen/inquiro) — a small, domain-agnostic multi-agent
+investigation framework extracted from this project. It lives in [its own
+repository](https://github.com/kunwarmahen/inquiro) and can be reused for other diagnostic problems — a
+log-file investigator example ships with it.
 
 ---
 
@@ -99,9 +99,16 @@ Use a virtualenv to keep dependencies isolated:
 python3 -m venv .venv
 source .venv/bin/activate            # Windows: .venv\Scripts\activate
 
-# Install the framework first, then the application:
-pip install -e ./inquiro
+# Installs PodDebugger and pulls the inquiro framework from its repository:
 pip install -e './agent[anthropic]'  # extras: [openai] [search] [all]
+```
+
+Working on the framework at the same time? Clone it beside this repo and
+install it editable, so your changes are picked up without a reinstall:
+
+```bash
+git clone https://github.com/kunwarmahen/inquiro.git ../inquiro
+pip install -e ../inquiro
 ```
 
 | Extra | What it adds |
@@ -630,12 +637,14 @@ the resolution rules.
 ## Architecture
 
 PodDebugger is a Python application built on top of the
-[`inquiro`](inquiro/) framework. The split:
+[`inquiro`](https://github.com/kunwarmahen/inquiro) framework. The split:
 
-- **`inquiro/`** — domain-agnostic investigation primitives (`Agent`,
-  `AgentContext`, `InvestigationState`, `Workspace`, `AgentLLMs`, prompt
-  helpers, `extract_json`). Zero runtime dependencies. Shipped as its
-  own pyproject package and tested standalone.
+- **[`inquiro`](https://github.com/kunwarmahen/inquiro)** — domain-agnostic investigation primitives
+  (`Agent`, `AgentContext`, `InvestigationState`, `Workspace`,
+  `AgentLLMs`, prompt helpers, `extract_json`). Zero runtime
+  dependencies. Lives in its own repository and is pulled in as a
+  dependency; `agent/poddebugger/framework/` is a thin compat shim that
+  re-exports it.
 - **`agent/poddebugger/`** — the SRE-specific application: Podman /
   Kubernetes providers, the diagnostic context collector, the deep-
   inspection probe registry, the remediation catalog with verification,
@@ -645,9 +654,6 @@ PodDebugger is a Python application built on top of the
   `PodDebuggerApprovalPolicy` CRDs.
 - **`deploy/`** — Kubernetes manifests (CRDs, RBAC, operator Deployment,
   example resources).
-- **`examples/log_investigator/`** — a second-domain reference app that
-  uses `inquiro` for a non-pod problem, demonstrating the framework
-  boundary.
 
 See [FRAMEWORK.md](FRAMEWORK.md) for the precise framework/application
 boundary and [HLD.md](HLD.md) for the full design.
@@ -663,13 +669,6 @@ FRAMEWORK.md                # framework vs application boundary
 AGENT_HARNESS.md            # plain-language walkthrough of the agent team
 QUICKSTART.md               # setup walkthrough
 .env.example                # config template — copy to .env
-
-inquiro/                    # the standalone investigation framework
-  pyproject.toml            # `name = "inquiro"`, zero runtime deps
-  inquiro/
-    agent.py · state.py · workspace.py · llm.py · llms.py
-    prompts.py · json_utils.py
-  tests/                    # standalone smoke suite — runs without poddebugger
 
 agent/                      # the PodDebugger application (depends on inquiro)
   pyproject.toml
@@ -698,11 +697,10 @@ agent/                      # the PodDebugger application (depends on inquiro)
   tests/                    # stdlib unittest
 
 examples/
-  README.md                 # index of the four reference examples below
+  README.md                 # index of the reference examples below
   custom_agent.py           # hello-world Agent subclass (--demo + live mode)
   custom_gate.py            # hello-world ApprovalGate subclass (auditing + business hours)
   shell_action_demo.py      # opt-in freeform `shell` action walkthrough
-  log_investigator/         # second-domain reference app on inquiro
 
 controller/                 # the Go control plane
   main.go                   # flags, watch loop, debounce, alert output
@@ -725,14 +723,15 @@ deploy/                     # Kubernetes operator manifests
 ## Tests
 
 ```bash
-# Python (each package independently)
-( cd agent      && python -m unittest )                    # PodDebugger
-( cd inquiro    && python -m unittest discover tests )     # framework
-( cd examples/log_investigator && python -m unittest discover tests )
+# Python
+( cd agent      && python -m unittest )    # PodDebugger — 484 tests
 
 # Go
 ( cd controller && go test ./... )
 ```
+
+The framework has its own suite in [its own repository](https://github.com/kunwarmahen/inquiro); it runs
+with no application on the path, which is what keeps the boundary honest.
 
 CI runs all of them on every push — see [.github/workflows/ci.yml](.github/workflows/ci.yml).
 
@@ -749,8 +748,8 @@ CI runs all of them on every push — see [.github/workflows/ci.yml](.github/wor
 | [FRAMEWORK.md](FRAMEWORK.md) | What's in `inquiro` vs PodDebugger — the framework boundary |
 | [deploy/README.md](deploy/README.md) | Operator install, CRDs, approval policies |
 | [controller/README.md](controller/README.md) | Crash watcher and operator binary |
-| [inquiro/README.md](inquiro/README.md) | The standalone framework package |
-| [examples/README.md](examples/README.md) | Index of the four reference examples (custom agent, custom gate, shell action demo, second-domain app) |
+| [inquiro](https://github.com/kunwarmahen/inquiro) | The standalone framework package — its own repository |
+| [examples/README.md](examples/README.md) | Index of the reference examples (custom agent, custom gate, shell action demo, and more) |
 
 ---
 

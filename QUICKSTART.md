@@ -32,11 +32,11 @@ source .venv/bin/activate            # Linux/macOS
 # .venv\Scripts\activate             # Windows (PowerShell)
 ```
 
-Then install the framework first and the agent on top — PodDebugger depends
-on the `inquiro` framework that ships alongside it:
+Then install the agent. PodDebugger depends on the
+[`inquiro`](https://github.com/kunwarmahen/inquiro) investigation framework, which lives in its own
+repository and is pulled in automatically:
 
 ```bash
-pip install -e ./inquiro             # the standalone investigation framework
 pip install -e './agent[anthropic]'  # or '[openai]', '[search]', '[all]'
 ```
 

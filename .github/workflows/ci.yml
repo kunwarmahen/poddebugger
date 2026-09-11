@@ -18,6 +18,10 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Byte-compile
         run: python -m compileall agent/poddebugger
+      # Installs poddebugger AND pulls inquiro from its own repository.
+      # Without this `import inquiro` fails and ~40 tests error out.
+      - name: Install
+        run: pip install -e ./agent
       - name: Unit tests
         run: python -m unittest discover -v
         working-directory: agent
@@ -55,10 +59,8 @@ jobs:
         run: pip install ruff mypy
       - name: ruff (agent)
         run: ruff check agent/poddebugger
-      - name: ruff (inquiro)
-        run: ruff check inquiro/inquiro
-      - name: mypy (inquiro)
-        run: mypy --ignore-missing-imports inquiro/inquiro
+      # inquiro lints and type-checks in its own repository:
+      # https://github.com/kunwarmahen/inquiro
       # Advisory until the agent package is mypy-clean (§2.4: flip to
       # required once the error count reaches zero).
       - name: mypy (agent — advisory)

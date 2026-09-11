@@ -1,8 +1,9 @@
 # PodDebugger — Improvement Plan (post-Phase-13 review)
 
 Reviewed 2026-06-10 against the full codebase. All originally planned phases
-(1–12) plus Phase 13A–C are built; combined suites are green (297 PodDebugger
-+ 21 inquiro + 2 log_investigator Python tests, 29 Go tests). This document
+(1–12) plus Phase 13A–C are built; suites are green (484 PodDebugger Python
+tests, 29 Go tests; inquiro's 25 + the example's 2 now run in the framework's
+own repository). This document
 is the forward plan: what to improve, in what order, and *how* — so any
 future session can pick an item and start without re-deriving the design.
 
@@ -96,17 +97,16 @@ Extract a `cli/` package: `analyze.py`, `remediate.py`, `approvals.py`,
 shared `render.py`. Keep `cli.py` as the argparse assembly + dispatch.
 Lower priority than 2.1 — do it when a feature next touches the CLI.
 
-### 2.3 Fix repo-root test discovery
+### 2.3 Fix repo-root test discovery — ✅ resolved by the extraction (2026-09-11)
 `python -m unittest discover -s agent/tests -t agent` from the repo root
-fails with `cannot import name ... from 'inquiro' (unknown location)` —
-the outer `inquiro/` project folder shadows the installed package as a
-namespace package. CI dodges it via `working-directory: agent`, but every
-human (and agent session) trips on it. **Fix:** move to src-layout —
-`inquiro/src/inquiro/` + `[tool.setuptools] package-dir`; then the repo
-root no longer contains an importable `inquiro/` directory. Alternative
-(cheaper): a top-level `Makefile`/`run-tests.sh` that cds correctly and
-runs all three suites + Go — worth adding even if src-layout also lands,
-as the single command for "is everything green?".
+used to fail with `cannot import name ... from 'inquiro' (unknown
+location)` — the outer `inquiro/` project folder shadowed the installed
+package as a namespace package. Moving inquiro to [its own
+repository](https://github.com/kunwarmahen/inquiro) (with src-layout there) removed the shadowing directory
+entirely, so the root no longer contains an importable `inquiro/`.
+
+Still worth doing: a top-level `Makefile`/`run-tests.sh` as the single
+command for "is everything green?" (agent suite + Go).
 
 ### 2.4 Lint + type checking in CI — 🟡 mostly done (2026-07-17)
 
@@ -350,20 +350,33 @@ staged 16A–16E in TODO.md.
 
 ## 5. inquiro framework growth
 
-- **Publish to PyPI** (it's zero-dep and self-tested; version 0.1.0 is
-  ready). Until then, document the `pip install -e inquiro/` step more
-  prominently — a fresh clone currently can't `pip install -e agent/`
-  without it since `inquiro>=0.1.0` isn't on PyPI.
-- **Src-layout** (see 2.3) at the same time as publishing.
-- **Engine extraction**: the `MiniEngine` in examples/log_investigator
+**Extracted to its own repository on 2026-09-11** — https://github.com/kunwarmahen/inquiro
+(Apache-2.0, src-layout, CI, carrying the `log_investigator` example).
+This repo now depends on it by git URL from
+[`agent/pyproject.toml`](agent/pyproject.toml).
+
+- **Publish to PyPI** (zero-dep, self-tested, 0.1.0 is ready and
+  `twine check` passes). The repo builds an sdist + wheel in CI already.
+  Once published, swap the git-URL dependency back to a plain
+  `inquiro>=0.1.0` spec. Check the name is free first.
+- ~~**Src-layout**~~ — ✅ done as part of the extraction.
+- **Engine extraction**: the `MiniEngine` in the log_investigator example
   proved apps can write their own loops, but the full
   `InvestigationEngine` (budgets, dispatch, audit, replan) is still
   PodDebugger-private. Extracting a generic `inquiro.engine` is the next
   big framework milestone — wait until a second *real* domain app exists
   so the abstraction is pulled by need, not speculation (same discipline
-  as Phase 10).
+  as Phase 10). The reasoning is now recorded upstream in
+  [CONTRACT.md § On the missing engine](https://github.com/kunwarmahen/inquiro/blob/main/CONTRACT.md).
 - **Move loop/replan primitives** (13A's attempt-history Evidence pattern)
   into inquiro docs as a recipe even before engine extraction.
+- **Give inquiro a real execution layer** — native tool calling, a bounded
+  inner loop per `ActionAgent`, evidence-detail masking, provider fallback.
+  Captured as future work in the framework repo's `ROADMAP.md` (a local,
+  gitignored working note — a review of inquiro against AksharaHarness,
+  `~/Documents/ai/agent/harness`). It also argues that akshara arguably
+  *is* the second implementation the engine-extraction rule above was
+  waiting for.
 
 ## 6. Security review pass (cross-cutting TODO, never done systematically)
 

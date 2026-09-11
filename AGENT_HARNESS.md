@@ -372,10 +372,10 @@ The whole "team-of-agents investigating a failure" pattern is not
 specific to pods — it works just as well for diagnosing a slow database
 query, a stuck CI pipeline, or a flood of support tickets. So the
 machinery has been lifted out of PodDebugger into a standalone
-framework: [`inquiro`](inquiro/) (Latin for _"I inquire"_). PodDebugger
-is one reference application; [`examples/log_investigator/`](examples/log_investigator/)
-is a second one (a tiny log-file diagnoser) that proves the boundary on
-a non-pod domain. Build your own the same way without redoing the
+framework: [`inquiro`](https://github.com/kunwarmahen/inquiro) (Latin for _"I inquire"_), which now lives in
+its own repository. PodDebugger is its reference application; a tiny
+log-file diagnoser ships alongside it as a second one, proving the
+boundary on a non-pod domain. Build your own the same way without redoing the
 design. (Design: [HLD.md §15](HLD.md) and
 [FRAMEWORK.md](FRAMEWORK.md).)
 
